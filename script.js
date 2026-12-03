@@ -137,11 +137,6 @@ const sound = {
             this.reverbNode.connect(wetGain);
             wetGain.connect(this.masterGain);
         }
-		document.getElementById('achievement-overlay').onclick = () => {
-			document.getElementById('achievement-overlay').classList.add('hidden');
-			game.isNotifying = false;
-			game.processAchievementQueue();
-		};
 		BootManager.update('Senses Focused...');
     },
 
@@ -1477,12 +1472,12 @@ const BADGES = {
     },
     'master_sandanme': { 
         title: "Sandanme Star", 
-        desc: "Rising through the ranks. Unlocks: Ketaguri (Trip).", 
+        desc: "Rising through the ranks. Unlocks: Keta-geri (Trip).", 
         icon: "🥇" 
     },
     'master_makushita': { 
         title: "Makushita Master", 
-        desc: "Knocking on the door of greatness. Unlocks: Shitatenhineri (Twist).", 
+        desc: "Knocking on the door of greatness. Unlocks: Shitatehineri (Twist).", 
         icon: "🏵️" 
     },
     'master_juryo': { 
@@ -1552,7 +1547,7 @@ const BADGES = {
     'kongō_riki': { icon: '🗿', title: 'Kongō-riki (金剛力)', desc: 'Had 3 or more Hold effects active simultaneously.' },
     'nio_mon': { icon: '⛩️', title: 'Niō-mon (仁王門)', desc: 'Had both A-gyō and Un-gyō active at the same time.' },
     'fudo_no_kami': { icon: '⛰️', title: 'Fudō no Kami', desc: 'Doubled an Iron Wall effect using Kimedashi.' },
-    'taka_no_me': { icon: '🦅', title: 'Taka no Me (鷹の目)', desc: 'Used Mawashi-Grip to prevent a Guard Break from a heavy kamarite.' },
+    'taka_no_me': { icon: '🦅', title: 'Taka no Me (鷹の目)', desc: 'Used Mawashi-Grip to prevent a Guard Break from a heavy kimarite.' },
 
     // --- COMBOS & RECOVERY (THE FLOW) ---
     'manpuku': { icon: '🍱', title: 'Manpuku (満腹)', desc: 'Drew 4 or more cards in a single turn through Chankonabe or Discard effects.' },
@@ -5977,41 +5972,45 @@ const game = {
     showAchievementNotification: function(key) {
 		const data = BADGES[key];
 		const overlay = document.getElementById('achievement-overlay');
-    
-		if (data && overlay) {
-			document.getElementById('ach-title').innerText = data.title;
-			document.getElementById('ach-desc').innerText = data.desc;
-			document.getElementById('ach-icon').innerText = data.icon;
-        
-			overlay.classList.remove('hidden');
-			// Measure the height the browser just calculated
-			const finalHeight = overlay.offsetHeight;
-			// Lock it in so it cannot "jiggle" when we add the hidden class later
-			overlay.style.height = finalHeight + 'px';
-			sound.play('achievement');
-        
-			// Wait for the notification to finish (5 seconds)
-			setTimeout(() => {
-				overlay.classList.add('hidden');
-            
-				// Wait for the CSS fade-out to finish (approx 500ms) 
-				// before starting the next one.
-				setTimeout(() => {
-					this.isNotifying = false;
-					overlay.style.height = 'auto';
-					// NOW it is safe to clear the text because the box is visibility: hidden
-					document.getElementById('ach-title').innerText = "";
-					document.getElementById('ach-desc').innerText = "";
-					
-					this.processAchievementQueue(); // Check for more!
-				}, 600); 
-            
-			}, 5000);
-		} else {
-			// Fallback if elements are missing
+		if (!data || !overlay) {
+			// Unknown badge or missing markup: skip it and keep the queue moving.
 			this.isNotifying = false;
 			this.processAchievementQueue();
+			return;
 		}
+
+		// Each popup gets a token, so a late timer can never close the NEXT badge.
+		const token = this._achToken = (this._achToken || 0) + 1;
+
+		document.getElementById('ach-title').innerText = data.title;
+		document.getElementById('ach-desc').innerText = data.desc;
+		document.getElementById('ach-icon').innerText = data.icon;
+
+		overlay.classList.remove('hidden');
+		// Lock the measured height so it cannot "jiggle" when it fades out
+		overlay.style.height = overlay.offsetHeight + 'px';
+		if (typeof sound !== 'undefined') sound.play('achievement');
+
+		// Tap to dismiss early; otherwise it leaves after 5 seconds.
+		overlay.onclick = () => this.dismissAchievementNotification(token);
+		setTimeout(() => this.dismissAchievementNotification(token), 5000);
+	},
+
+	dismissAchievementNotification: function(token) {
+		if (token !== this._achToken || this._achDismissed === token) return; // already handled
+		this._achDismissed = token;
+
+		const overlay = document.getElementById('achievement-overlay');
+		overlay.classList.add('hidden');
+
+		// Let the CSS fade-out finish (~500ms) before the next badge.
+		setTimeout(() => {
+			this.isNotifying = false;
+			overlay.style.height = 'auto';
+			document.getElementById('ach-title').innerText = "";
+			document.getElementById('ach-desc').innerText = "";
+			this.processAchievementQueue();
+		}, 600);
 	},
 	
 	checkProgressiveAchievements: function(isWin) {
@@ -6031,19 +6030,8 @@ const game = {
 
 		const builds = this.stats.total_build_actions || 0;
 		const damageTaken = this.stats.total_damage_taken || 0;
-		const lossStreak = this.stats.loss_streak || 0;
-		
-		// --- DEBUG READOUT ---
-		console.group("🛠️ Progressive Achievements Triggered");
-		console.table({
-			"Total Matches": totalMatches,
-			"Total Wins": totalWins,
-			"Total Builds": builds,
-			"Damage Taken": damageTaken,
-			"Loss Streak": lossStreak,
-			"Was Match Won?": isWin
-		});
-		console.groupEnd();
+		const lossStreak = this.career.stats.loss_streak || 0;
+		const winlessStreak = this.career.stats.winless_streak || 0;
 
 		// 2. CHECK MATCH MILESTONES
 		if (totalMatches >= 10) this.unlockAchievement('dohyo_iri');
@@ -6062,11 +6050,11 @@ const game = {
 		if (totalWins >= 50) this.unlockAchievement('yusho');
 
 		// 5. STREAKS (Win/Loss)
-		if (this.career.stats.loss_streak >= 5) this.unlockAchievement('make_koshi');
-		if (this.career.stats.loss_streak >= 10) this.unlockAchievement('gaman');
+		if (lossStreak >= 5) this.unlockAchievement('make_koshi');
+		if (lossStreak >= 10) this.unlockAchievement('gaman');
 		
-		// Salt Toss: 5 matches played, 0 wins in last 5 (Calculated via streak)
-		if (this.career.stats.loss_streak >= 5) this.unlockAchievement('salt_toss');
+		// Kiyome-shio: 5 matches in a row without a win (draws count, unlike Make-koshi)
+		if (winlessStreak >= 5) this.unlockAchievement('salt_toss');
 
 		// 6. DAMAGE TAKEN
 		if (damageTaken >= 500) this.unlockAchievement('butsukari');
@@ -8767,9 +8755,8 @@ const game = {
 			p.hand.push(drawnCard);
 		}
 		// Notice: No forced visual render here anymore! The animation handlers take care of it.
-		// --- ACHIEVEMENT WATCHER: HAND STATE ---
-		if (playerNum === 1) {
-			const p = this.p1;
+		// --- ACHIEVEMENT WATCHER: HAND STATE (this device's player only) ---
+		if (playerNum === this.localPlayerNum()) {
 			// 1. Hyakuman (8+ cards)
 			if (p.hand.length >= 8) this.unlockAchievement('hyakuman');
 
@@ -8827,30 +8814,26 @@ const game = {
 			return;
 		}
 		
-		// --- ACHIEVEMENT WATCHER: CYCLING ---
-		if (playerNum === 1) {
+		// --- ACHIEVEMENT WATCHER: CYCLING (this device's player only) ---
+		const earnsBadges = playerNum === this.localPlayerNum();
+		if (earnsBadges) {
 			this.turnCyclesCount = (this.turnCyclesCount || 0) + 1;
 			if (this.turnCyclesCount >= 5) this.unlockAchievement('shunshin');
-			
-			// Tracking for Aizome (Waki Bonus usage)
-			if (p.hand[handIndex].type === 'waki_ga_katai') {
-				this.wakiMatchUsage = (this.wakiMatchUsage || 0) + 1;
-				if (this.wakiMatchUsage >= 3) this.unlockAchievement('aizome');
-			}
 
 			// Tracking for Osoji (5 card sweep)
 			if (p.hand[handIndex].type === 'osoji' && p.hand.length >= 8) {
 				this.unlockAchievement('soji');
 			}
-		}
 
-		// Tracking for Tenpuku (Resetting opponent's large hand)
-		if (playerNum === 1 && p.hand[handIndex].type === 'shikiri_naoshi') {
-			if (this.p2.hand.length >= 5) this.unlockAchievement('tenpuku');
-		}
+			// Tracking for Tenpuku (Resetting opponent's large hand)
+			const opp = playerNum === 1 ? this.p2 : this.p1;
+			if (p.hand[handIndex].type === 'shikiri_naoshi' && opp.hand && opp.hand.length >= 5) {
+				this.unlockAchievement('tenpuku');
+			}
 
-		// Tracking for Hyōhyō (Win without cycling)
-		if (playerNum === 1) this.playerHasCycledThisMatch = true;
+			// Tracking for Hyōhyō (Win without cycling)
+			this.playerHasCycledThisMatch = true;
+		}
 
 		// --- THE FIX: LOCK THE ENGINE HERE ---
 		// We survived all the checks, the discard is happening, lock the engine!
@@ -8883,6 +8866,12 @@ const game = {
 			this.freeCyclesRemaining += 2; 
 			p.bankedCycles = (p.bankedCycles || 0) + 2; 
 			p.wakiBonusUsed = true; // Lock it out for the rest of the turn
+
+			// Aizome: the bonus actually triggered three times this match
+			if (earnsBadges) {
+				this.wakiMatchUsage = (this.wakiMatchUsage || 0) + 1;
+				if (this.wakiMatchUsage >= 3) this.unlockAchievement('aizome');
+			}
 		}
 		
 		if (this.mode === 'online' && typeof net !== 'undefined' && net.sendCycle) {
@@ -9648,13 +9637,13 @@ const game = {
 			if (cardEl && cardEl.parentNode) cardEl.remove();
 		}, isProjectile ? 5000 : 3300 + (stackIndex * 150));
 		
-		if (playerNum === 1) {
+		if (playerNum === this.localPlayerNum()) {
+			const owner = playerNum === 1 ? this.p1 : this.p2;
 			setTimeout(() => {
 				const holdLayer = document.getElementById('hold-effect-layer');
 				if (holdLayer) {
-					// --- THE FIX 3: Strict, specific querying ---
-					// Only count P1 cards, only count Holds, and ignore dying cards!
-					const activeHoldCards = holdLayer.querySelectorAll('.player-1-effect.is-hold-card:not(.is-exiting)').length;
+					// Only this player's Hold cards that aren't already leaving.
+					const activeHoldCards = holdLayer.querySelectorAll(`.player-${playerNum}-effect.is-hold-card:not(.is-exiting)`).length;
 					
 					if (activeHoldCards >= 3) {
 						this.unlockAchievement('kongō_riki');
@@ -9662,13 +9651,14 @@ const game = {
 				}
 			}, 50);
 
-			const currentHandTypes = this.p1.hand.map(c => c.type);
+			const currentHandTypes = (owner.hand || []).map(c => c.type);
 			if ((cardKey === 'a_gyo' && currentHandTypes.includes('un_gyo')) || 
 				(cardKey === 'un_gyo' && currentHandTypes.includes('a_gyo'))) {
 				this.unlockAchievement('nio_mon');
 			}
 
-			if (cardKey === 'kimedashi' && this.p1.hasIronWall) {
+			// Kimedashi fired while an Iron Wall was already standing (streak > 0).
+			if (cardKey === 'kimedashi' && owner.streak > 0) {
 				this.unlockAchievement('fudo_no_kami');
 			}
 		}
@@ -10273,6 +10263,53 @@ const game = {
             }
 
         }, 1500); 
+	},
+
+	// Iron Wall: a perfect block raises it; each further perfect block in a row
+	// grants +1 Momentum. Kimedashi held during the block gives one turn of grace
+	// when the streak would otherwise break. Returns the battle-log text.
+	applyIronWall: function(pNum, perfect, interrupted, kimeCount) {
+		const p = pNum === 1 ? this.p1 : this.p2;
+		const kimeTag = kimeCount > 0 ? ' [KIMEDASHI 🛡️x2]' : '';
+		let log = '';
+
+		if (perfect) {
+			if (kimeCount > 0) {
+				p.ironWallGrace = 1;
+				for (let i = 0; i < kimeCount; i++) this.activateCardEffect(pNum, 'kimedashi', i, kimeCount);
+			}
+			if (p.streak === 0) {
+				p.streak = 1;
+				log += kimeCount > 0
+					? `<br><em style="color:var(--gold); font-weight:bold;">Iron Wall Activated...${kimeTag}</em>`
+					: `<br><em>Iron Wall Activated...</em>`;
+			} else {
+				p.streak++;
+				this.triggerExcitement(4000);
+				if (p.mom < MAX_MOM) {
+					p.mom++;
+					this.spawnMomentumIcon(pNum);
+					if (typeof sound !== 'undefined') sound.play('powerup');
+				}
+				log += kimeCount > 0
+					? `<br><span style='color:var(--gold); font-weight:900;'>IRON WALL! +1 Mom${kimeTag}</span>`
+					: "<br><span style='color:var(--gold)'>IRON WALL! +1 Momentum</span>";
+
+				// Fudō-shin counts this device's player (P1 offline, your own side online).
+				if (pNum === this.localPlayerNum()) {
+					this.matchStats.iron_walls = (this.matchStats.iron_walls || 0) + 1;
+					if (this.matchStats.iron_walls >= 3) this.unlockAchievement('fudo_shin');
+				}
+			}
+		} else if (interrupted) {
+			if (p.streak >= 1 && p.ironWallGrace > 0) {
+				p.ironWallGrace--;
+				log += `<br><span style='color:#aaa; font-style:italic;'>P${pNum}'s Iron Wall Holds (Grace Consumed)</span>`;
+			} else {
+				p.streak = 0;
+			}
+		}
+		return log;
 	},
 
 	resolveTurn: function() {
@@ -11362,89 +11399,10 @@ const game = {
             this.consecutiveHoldTurns = 0;
         }
 		
-		// --- P1 IRON WALL LOGIC ---
-		if (p1Perfect) {
-			const kimeCount = getHoldCount(1, 'kimedashi');
-			
-			// --- THE FIX: LOOP KIMEDASHI ---
-			if (kimeCount > 0) {
-				this.p1.ironWallGrace = 1; 
-				// Loop to fan out the cards visually!
-				for (let i = 0; i < kimeCount; i++) {
-					if (typeof game !== 'undefined') game.activateCardEffect(1, 'kimedashi', i, kimeCount);
-					else this.activateCardEffect(1, 'kimedashi', i, kimeCount);
-				}
-			}
-
-			if (this.p1.streak === 0) {
-				this.p1.streak = 1;
-				if (kimeCount > 0) log += `<br><em style="color:var(--gold); font-weight:bold;">Iron Wall Activated... [KIMEDASHI 🛡️x2]</em>`;
-				else log += `<br><em>Iron Wall Activated...</em>`;
-			} else {
-				this.p1.streak++;
-				this.triggerExcitement(4000);
-				
-				if (this.p1.mom < MAX_MOM) {
-					this.p1.mom++;
-					this.spawnMomentumIcon(1); 
-					if (typeof sound !== 'undefined') sound.play('powerup');     
-				}
-				this.matchStats.iron_walls++;
-				
-				if (kimeCount > 0) log += `<br><span style='color:var(--gold); font-weight:900;'>IRON WALL! +1 Mom [KIMEDASHI 🛡️x2]</span>`;
-				else log += "<br><span style='color:var(--gold)'>IRON WALL! +1 Momentum</span>";
-				
-				if (this.matchStats.iron_walls >= 3) this.unlockAchievement('fudo_shin');
-			}
-        } else if (p1Interrupted) {
-            if (this.p1.streak >= 1 && this.p1.ironWallGrace > 0) {
-                this.p1.ironWallGrace--;
-                log += "<br><span style='color:#aaa; font-style:italic;'>P1's Iron Wall Holds (Grace Consumed)</span>";
-            } else {
-                this.p1.streak = 0;
-            }
-        }
-
-        // --- P2 IRON WALL LOGIC ---
-        const p2Interrupted = p2Atk || m2.type === 'util' || m1.type === 'util' || m1.type.includes('def') || (d2 > 0);
-		if (p2Perfect) {
-			const kimeCount = getHoldCount(2, 'kimedashi');
-			
-			// --- THE FIX: LOOP KIMEDASHI ---
-			if (kimeCount > 0) {
-				this.p2.ironWallGrace = 1; 
-				// Loop to fan out the cards visually!
-				for (let i = 0; i < kimeCount; i++) {
-					if (typeof game !== 'undefined') game.activateCardEffect(2, 'kimedashi', i, kimeCount);
-					else this.activateCardEffect(2, 'kimedashi', i, kimeCount);
-				}
-			}
-
-			if (this.p2.streak === 0) {
-				this.p2.streak = 1;
-				if (kimeCount > 0) log += `<br><em style="color:var(--gold); font-weight:bold;">Iron Wall Activated... [KIMEDASHI 🛡️x2]</em>`;
-				else log += `<br><em>Iron Wall Activated...</em>`;
-			} else {
-				this.p2.streak++;
-				this.triggerExcitement(4000);
-				
-				if (this.p2.mom < MAX_MOM) {
-					this.p2.mom++;
-					this.spawnMomentumIcon(2); 
-					if (typeof sound !== 'undefined') sound.play('powerup');     
-				}
-				
-				if (kimeCount > 0) log += `<br><span style='color:var(--gold); font-weight:900;'>IRON WALL! +1 Mom [KIMEDASHI 🛡️x2]</span>`;
-				else log += "<br><span style='color:var(--gold)'>IRON WALL! +1 Momentum</span>";
-			}
-		} else if (p2Interrupted) {
-            if (this.p2.streak >= 1 && this.p2.ironWallGrace > 0) {
-                this.p2.ironWallGrace--;
-                log += "<br><span style='color:#aaa; font-style:italic;'>P2's Iron Wall Holds (Grace Consumed)</span>";
-            } else {
-                this.p2.streak = 0;
-            }
-        }
+		// --- IRON WALL (both players, same rules) ---
+		const p2Interrupted = p2Atk || m2.type === 'util' || m1.type === 'util' || m1.type.includes('def') || (d2 > 0);
+		log += this.applyIronWall(1, p1Perfect, p1Interrupted, getHoldCount(1, 'kimedashi'));
+		log += this.applyIronWall(2, p2Perfect, p2Interrupted, getHoldCount(2, 'kimedashi'));
 
         this.updateHUD(); 
         
@@ -13115,6 +13073,7 @@ const game = {
 		let retiredExp = 0;
 		let isFirstTimePromotion = false; 
 		let isFirstYokozuna = false;
+		let finishedBashoDiv = null; // division of a career basho that ended with this bout
 		this.wakiMatchUsage = 0;
 
 		localStorage.removeItem('sumo_rage_quit_guard');
@@ -13319,6 +13278,7 @@ const game = {
 
 			// --- THE JUDGEMENT PHASE (Triggered only at end of Basho) ---
 			if (matchesPlayed >= maxBashoMatches) {
+				finishedBashoDiv = ab.div;
 				const winRate = ab.wins / maxBashoMatches;
 				const dice = Math.random();
 				let judgement = "retained";
@@ -13630,7 +13590,9 @@ const game = {
 				const unlockedMoveKey = unlockMap[this.career.unlockedDiv] || 'strike';
 				this.playPromotionCeremony(this.DIVISIONS[this.career.unlockedDiv].name, this.DIVISIONS[this.career.unlockedDiv].kanji, unlockedMoveKey, isFirstTimePromotion, isPerfectClear);
 			}
-			if (this.career.highestPerfectDiv === 5 && res.includes('Retained') && !justPromoted) {
+			// Yokozuna keeps the rank: only after a Makuuchi basho (not after a
+			// lower-division basho following a relegation).
+			if (this.career.highestPerfectDiv === 5 && finishedBashoDiv === 5 && res.includes('Retained') && !justPromoted) {
 				this.playPromotionCeremony("Yokozuna", "横綱", "utchari", isFirstYokozuna, isPerfectClear);
 			}
 		}, popupDelay);
@@ -14706,7 +14668,7 @@ const game = {
                 if (opHosho >= 2000) this.unlockAchievement('kinboshi');
                 const myPlayer = amHost ? this.p1 : this.p2;
                 if (myPlayer.hp === myPlayer.maxHp) this.unlockAchievement('zensho');
-                if (this.matchStats.rounds >= 20) this.unlockAchievement('mizu_iri');
+                // (Mizu-iri is checked in endGame for every mode: 15+ rounds.)
 
                 // 1. Calculate my dynamic gain (Base 50 + 15% Underdog Bonus)
                 let winnerGain = 50 + Math.max(0, Math.floor(gap * 0.15)); 
@@ -14756,12 +14718,13 @@ const game = {
             }
         }
 
-		// 3. UPDATE LOSS STREAK FOR NON-ONLINE MODES
+		// 3. UPDATE LOSS / WINLESS STREAKS
 		if (!iWon && !isDraw) {
 			this.career.stats.loss_streak = (this.career.stats.loss_streak || 0) + 1;
 		} else if (iWon) {
 			this.career.stats.loss_streak = 0;
 		}
+		this.career.stats.winless_streak = iWon ? 0 : (this.career.stats.winless_streak || 0) + 1;
 
 		// 4. COMMIT STYLE POINTS
 		this.career.style.success.b += this.sessionStats.s_b;
@@ -18037,13 +18000,8 @@ const net = {
 					if (roundIdx + 1 >= totalRounds) {
 						console.log(`[BASHO DEBUG] 🏆 TOURNAMENT FINISHED! Pushing status update.`);
 						
-						if (winnerUID === window.currentUserUID) {
-							const humanPlayers = Object.values(players).filter(p => p && !p.isCPU).length;
-							if (humanPlayers >= 8 && typeof game !== 'undefined') {
-								game.unlockAchievement('basho_fire');
-							}
-						}
-
+						// (Lord of the Ring goes to the champion, from the final standings
+						// in showBashoResults, not to whoever reports the last bout.)
 						updatePayload.status = 'finished'; 
 					} else {
 						console.log(`[BASHO DEBUG] ➡️ Advancing to Round ${roundIdx + 1}`);
@@ -18283,8 +18241,15 @@ const net = {
 		playerArray.sort((a, b) => {
 			if (b.wins !== a.wins) return b.wins - a.wins;
 			if (a.losses !== b.losses) return a.losses - b.losses;
-			return b.hosho - a.hosho;
+			return (b.hosho || 0) - (a.hosho || 0);
 		});
+
+		// Lord of the Ring: the champion of a tournament with 8+ human entrants.
+		const champion = playerArray[0];
+		const humanEntrants = playerArray.filter(p => !p.isCPU).length;
+		if (data.status === 'finished' && champion && champion.uid === window.currentUserUID && humanEntrants >= 8) {
+			game.unlockAchievement('basho_fire');
+		}
 
 		const standingsContainer = document.getElementById('basho-standings-list');
 		standingsContainer.innerHTML = '';
