@@ -61,12 +61,16 @@ if (gameBoard) {
 }
 
 const BootManager = {
-    // Determine how many major "steps" your init process has.
-    // Adjust this number based on your actual setup.
-    totalSteps: 10, 
+    // Boot steps that report in before the title screen: 4 Firebase, 3 VFX
+    // (shaders, buffers, effects), tips, music, backgrounds, game.init. Keep in
+    // step when adding one. If a step is ever skipped, the safety timer still
+    // finishes boot.
+    totalSteps: 11, 
     currentStep: 0,
+    finished: false,
 
     update: function(taskName) {
+        if (this.finished) return; // later calls (sound unlock, online resets) are not boot steps
         this.currentStep++;
         const percent = Math.min(100, (this.currentStep / this.totalSteps) * 100);
         
@@ -83,6 +87,9 @@ const BootManager = {
     },
 
     finish: function() {
+        if (this.finished) return;
+        this.finished = true;
+        clearTimeout(this.safetyTimer);
         const text = document.getElementById('boot-text');
         if (text) text.innerText = "READY.";
 
@@ -109,13 +116,24 @@ const BootManager = {
         }, 400);
     }
 };
+// Send any pending cloud save before the tab goes to the background or closes.
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && typeof game !== 'undefined') game.flushCloudPush();
+});
+
+// Never leave a player stuck on the loader: finish shortly after the page has
+// loaded even if a boot step did not report in.
+window.addEventListener('load', () => {
+    BootManager.safetyTimer = setTimeout(() => BootManager.finish(), 4000);
+});
 
 /* --- SOUND ENGINE (Web Audio API) --- */
 const sound = {
     ctx: null,
     masterGain: null,
     reverbNode: null,
-    enabled: true,
+    // Remembered between visits, like the music toggle
+    enabled: localStorage.getItem('sumo_sfx_enabled') !== 'false',
 
     init: function() {
         if (!this.ctx) {
@@ -158,9 +176,15 @@ const sound = {
 
     toggle: function() {
         this.enabled = !this.enabled;
-        document.getElementById('sound-icon').style.opacity = this.enabled ? 1 : 0.5;
+        localStorage.setItem('sumo_sfx_enabled', this.enabled);
+        this.syncIcon();
         if(this.enabled && !this.ctx) this.init();
         if(this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+    },
+
+    syncIcon: function() {
+        const icon = document.getElementById('sound-icon');
+        if (icon) icon.style.opacity = this.enabled ? 1 : 0.5;
     },
 
     // Helper for creating bell-like tones with dual oscillators
@@ -1921,6 +1945,11 @@ BootManager.update('Google APIs Loaded.');
 // Listen for login/logout state changes automatically
 window.currentUserUID = null; // Bind to window so the net object can easily grab it
 
+// Resolves once game.init() has loaded the local save into memory. Cloud sync waits
+// for it: if sign-in finished first, a sync could push the empty default save up.
+let markLocalSaveLoaded;
+const localSaveLoaded = new Promise(resolve => { markLocalSaveLoaded = resolve; });
+
 // Listen for login/logout state changes automatically
 auth.onAuthStateChanged(user => {
     if (user) {
@@ -1930,34 +1959,13 @@ auth.onAuthStateChanged(user => {
         const playerName = user.displayName || "Guest";
         console.log(`🌸 Logged in as: ${playerName} (${user.uid})`);
         
-        // 1. Pull their save data
+        // 1. Pull their save data, THEN settle any abandoned online match.
+        // (The penalty used to fire on a 1s timer while the save was still loading,
+        // which could push this device's older save over newer cloud progress.)
         if (typeof game !== 'undefined' && game.pullFromCloud) {
-            game.pullFromCloud();
-			// --- NEW: RAGE QUIT CATCHER ---
-            setTimeout(() => {
-                const guardValue = localStorage.getItem('sumo_rage_quit_guard');
-                if (guardValue !== null) {
-                    const myHosho = game.career.hosho_kin || 0;
-                    
-                    // Calculate their exact penalty using the Tier Floor logic
-                    let penalty = 25;
-                    const myFloor = Math.floor(myHosho / 500) * 500;
-                    if (myHosho - penalty < myFloor) {
-                        penalty = Math.max(0, myHosho - myFloor);
-                    }
-
-                    // Apply the penalties
-                    game.career.hosho_kin -= penalty;
-                    game.career.stats.loss_streak = (game.career.stats.loss_streak || 0) + 1;
-                    if (game.onlineStreak) game.onlineStreak = 0;
-                    
-                    game.saveCareer(); // Force sync to Firebase
-                    localStorage.removeItem('sumo_rage_quit_guard');
-                    
-                    // Publicly shame them on their own screen
-                    alert(`DISHONORABLE DISCONNECT\nYou abandoned your last online match. Penalty: -${penalty}¥ Hōshōkin.`);
-                }
-            }, 1000);
+            localSaveLoaded
+                .then(() => game.pullFromCloud())
+                .finally(() => game.applyRageQuitPenalty());
         }
 
         // 2. NOW it is safe to start listening for invites!
@@ -1982,13 +1990,20 @@ class VFXEngine {
         // Request WebGL with alpha enabled so it blends with your HTML background
         this.gl = this.canvas.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: true });
         
+        this.particles = [];
+		this.gusts = []; // Tracks physical wind waves moving across the screen
+
         if (!this.gl) {
-            console.error("WebGL not supported. Falling back to CSS effects.");
+            // No WebGL: effects become no-ops (emit/spawnGust check this.gl),
+            // the rest of the game runs normally.
+            console.warn("WebGL not supported. Particle effects disabled.");
+            // Report the three steps the WebGL path would have, so boot still completes.
+            BootManager.update('Painted Sumō-e (相撲絵)...');
+            BootManager.update('Embroidered Keshō-mawashi...');
+            BootManager.update('Kindling Spirit Effects...');
             return;
         }
 
-        this.particles = [];
-		this.gusts = []; // Tracks physical wind waves moving across the screen
         this.maxParticles = 5000; // easily handles thousands on mobile
         
         // Data structure per particle: [x, y, vx, vy, size, r, g, b, a, life, maxLife]
@@ -2004,7 +2019,7 @@ class VFXEngine {
         
         // Start the render loop
         requestAnimationFrame((time) => this.render(time));
-		BootManager.update('Google APIs Loaded.');
+		BootManager.update('Kindling Spirit Effects...');
     }
 
     resize() {
@@ -2253,7 +2268,7 @@ const fsSource = `
 	}
 
 	emit(x, y, vx, vy, size, r, g, b, a, life, angle = 0, angularVelocity = 0, type = 0.0, zDepth = 1.0) {
-		if (this.particles.length >= this.maxParticles) return;
+		if (!this.gl || this.particles.length >= this.maxParticles) return;
 		this.particles.push({
 			x, y, vx, vy, size, r, g, b, a, life, maxLife: life, angle, 
 			angularVelocity, 
@@ -2264,7 +2279,7 @@ const fsSource = `
 	}
 	
 	emitHoming(x, y, vx, vy, size, r, g, b, a, life, angle = 0, angularVelocity = 0, type = 0.0, targetX, targetY, delay = 0, zDepth = 1.0) {
-        if (this.particles.length >= this.maxParticles) return;
+        if (!this.gl || this.particles.length >= this.maxParticles) return;
         this.particles.push({
             x, y, vx, vy, size, r, g, b, a, life, maxLife: life, angle, 
             angularVelocity, 
@@ -2277,6 +2292,7 @@ const fsSource = `
     }
 	
 	spawnGust(startX, speed, strength, width = 400) {
+		if (!this.gl) return;
 		this.gusts.push({ x: startX, speed, strength, width });
 	}
 
@@ -4936,6 +4952,8 @@ const game = {
 		this.loadStats();
 		this.loadLoadout();
 		this.loadCosmetics();
+		markLocalSaveLoaded(); // cloud sync may start now
+		sound.syncIcon(); // show a remembered "SFX off"
 		
 		this.gamepadActive = false;
 		this.prevButtonState = []; 
@@ -4978,13 +4996,10 @@ const game = {
 
 				const uidDisplay = document.getElementById('uid-text');
 				if (uidDisplay) uidDisplay.innerText = user.uid;
-
-				if (typeof net !== 'undefined' && net.listenForInvites) {
-					net.listenForInvites();
-				}
-			} else {
-				firebase.auth().signInAnonymously();
 			}
+			// Signed out: the top-level auth listener signs in anonymously and starts
+			// invites/sync, so it is not repeated here (two anonymous sign-ins at once
+			// could create two guest accounts).
 		});
 
 		
@@ -5001,18 +5016,9 @@ const game = {
 		BackgroundManager.hide(); // <-- NEW: Initialize but stay hidden/dormant on boot!
 		
 		// --- REHYDRATE COSMETICS ---
-		const savedCosmetics = localStorage.getItem('sumo_player_cosmetics');
-		if (savedCosmetics) {
-			try {
-				this.playerCosmetics = JSON.parse(savedCosmetics);
-				// This ensures the rikishi on the title screen and in the arena 
-				// wear your gear immediately on load.
-				this.resetAvatars(true);
-			} catch (e) {
-				console.error("Cosmetic data corrupted, resetting.");
-				this.playerCosmetics = { mawashi: 'maw_black', skin: 'skin_sumo' };
-			}
-		}
+		// loadCosmetics() ran at the top of init (it read the old, never-written key
+		// 'sumo_player_cosmetics' here). Dress the title-screen rikishi in the saved gear.
+		this.resetAvatars(true);
 		
 		// 1. Attach the worker and state variables to the game object
 		this.aiWorker = new Worker('./ai-worker.js');
@@ -5614,13 +5620,17 @@ const game = {
 		this.updateStableNotification();
 	},
 
+	// Techniques AND the preferred starting momentum. The cloud stores the same
+	// shape (it used to store only the move list, so a sync reset momentum to 1).
+	getLoadoutSaveData: function() {
+		return {
+			moves: this.playerLoadout,
+			momentum: this.playerBuildMom !== undefined ? this.playerBuildMom : 1
+		};
+	},
+
 	saveLoadout: function() {
-        // Save both the techniques AND the default momentum!
-        const loadoutData = {
-            moves: this.playerLoadout,
-            momentum: this.playerBuildMom !== undefined ? this.playerBuildMom : 1
-        };
-        localStorage.setItem('sumo_loadout', JSON.stringify(loadoutData));
+        localStorage.setItem('sumo_loadout', JSON.stringify(this.getLoadoutSaveData()));
         this.pushToCloud();
     },
 	
@@ -5652,21 +5662,24 @@ const game = {
             this.playerBuildMom = 1;
         }
 
+        // Drop anything that isn't a real move (renamed or corrupted saves).
+        if (!Array.isArray(this.playerLoadout)) this.playerLoadout = [];
+        this.playerLoadout = this.playerLoadout.filter((m, i, all) => MOVES[m] && all.indexOf(m) === i);
+
         // --- NEW: Dynamically adjust array length based on prestige ---
         if (this.playerLoadout.length < expectedSlots) {
-            // 1. Define a list of safe, basic moves to draw from
-            const fallbackPool = ['strike', 'sweep', 'thrust', 'throw', 'trip', 'push'];
-            
-            // 2. Fill missing slots with unique moves
+            // Fill missing slots with moves the player owns: the starter four first,
+            // then unlocked techniques.
+            const owned = (this.career && Array.isArray(this.career.unlockedMoves)) ? this.career.unlockedMoves : [];
+            const pool = [...this.DEFAULT_LOADOUT, ...owned].filter(m => MOVES[m]);
             while (this.playerLoadout.length < expectedSlots) {
-                const uniqueMove = fallbackPool.find(move => !this.playerLoadout.includes(move)) || 'strike';
+                const uniqueMove = pool.find(move => !this.playerLoadout.includes(move));
+                if (!uniqueMove) break;
                 this.playerLoadout.push(uniqueMove);
             }
-            
-            // 3. Sort them properly by cost! (Using optional chaining just to be safe)
-            if (typeof window !== 'undefined' && window.MOVES) {
-                this.playerLoadout.sort((a, b) => (MOVES[a]?.cost || 0) - (MOVES[b]?.cost || 0));
-            }
+
+            // Cheapest first, like the stable's technique grid
+            this.playerLoadout.sort((a, b) => (MOVES[a]?.cost || 0) - (MOVES[b]?.cost || 0));
             
         } else if (this.playerLoadout.length > expectedSlots) {
             // Failsafe trimming
@@ -5684,14 +5697,19 @@ const game = {
 	
 	loadCosmetics: function() {
         const saved = localStorage.getItem('sumo_cosmetics');
-        if (saved) {
-            // 1. Pull the saved object out of local storage
-            this.playerCosmetics = JSON.parse(saved);
-            
-            // 2. Apply those saved cosmetics to Player 1's active state
-            if (this.playerCosmetics.skin) this.p1.skin = this.playerCosmetics.skin;
-            if (this.playerCosmetics.mawashi) this.p1.mawashi = this.playerCosmetics.mawashi;
-        }
+        if (!saved) return;
+
+        let parsed = null;
+        try { parsed = JSON.parse(saved); } catch (e) { console.warn("Saved cosmetics unreadable; keeping defaults."); }
+        if (!parsed || typeof parsed !== 'object') return;
+
+        // Keep defaults for any slot whose saved item no longer exists.
+        Object.keys(parsed).forEach(slot => { if (parsed[slot] && !COSMETICS[parsed[slot]]) delete parsed[slot]; });
+        this.playerCosmetics = { ...this.playerCosmetics, ...parsed };
+
+        // Apply those saved cosmetics to Player 1's active state
+        if (this.playerCosmetics.skin) this.p1.skin = this.playerCosmetics.skin;
+        if (this.playerCosmetics.mawashi) this.p1.mawashi = this.playerCosmetics.mawashi;
     },
 	
 	migrateStatsToCareer: function() {
@@ -5770,7 +5788,28 @@ const game = {
             });
     },
 
+    // Saves arrive in bursts (a match end can save a dozen times), so cloud writes
+    // are coalesced: one write ~1.5s after the last save, or right away when the
+    // tab is hidden. Local saves are immediate either way.
     pushToCloud: function() {
+        if (!currentUserUID) return;
+        const uid = currentUserUID;
+        clearTimeout(this._cloudPushTimer);
+        this._cloudPushTimer = setTimeout(() => {
+            this._cloudPushTimer = null;
+            // Never write one account's save into another after a sign-in switch.
+            if (uid === currentUserUID) this.pushToCloudNow();
+        }, 1500);
+    },
+
+    flushCloudPush: function() {
+        if (!this._cloudPushTimer) return;
+        clearTimeout(this._cloudPushTimer);
+        this._cloudPushTimer = null;
+        this.pushToCloudNow();
+    },
+
+    pushToCloudNow: function() {
         // Only attempt to save to cloud if the user is actually logged in
         if (!currentUserUID) return;
 		
@@ -5781,7 +5820,7 @@ const game = {
             stats: this.stats,
             career: this.career,
             achievements: this.achievements,
-            loadout: this.playerLoadout,
+            loadout: this.getLoadoutSaveData(), // loadLoadout reads this and the old plain-array form
             cosmetics: this.playerCosmetics,
             lastUpdated: timestamp
         };
@@ -5804,10 +5843,33 @@ const game = {
             .catch(err => console.error("Cloud save failed:", err));
     },
 
-	pullFromCloud: function() {
-        if (!currentUserUID) return;
+	// Abandoned a ranked online match last session (the guard token planted at
+	// match start was never cleared): apply the same Hōshōkin loss as a defeat.
+	applyRageQuitPenalty: function() {
+		if (localStorage.getItem('sumo_rage_quit_guard') === null) return;
+		localStorage.removeItem('sumo_rage_quit_guard');
+		if (!this.career) return;
+		if (!this.career.stats) this.career.stats = {};
 
-        db.collection("users").doc(currentUserUID).get()
+		const myHosho = this.career.hosho_kin || 0;
+		// Same 500-point tier floor as a normal online loss
+		let penalty = 25;
+		const myFloor = Math.floor(myHosho / 500) * 500;
+		if (myHosho - penalty < myFloor) penalty = Math.max(0, myHosho - myFloor);
+
+		this.career.hosho_kin = myHosho - penalty;
+		this.career.stats.loss_streak = (this.career.stats.loss_streak || 0) + 1;
+		this.career.stats.winless_streak = (this.career.stats.winless_streak || 0) + 1;
+		this.onlineStreak = 0;
+		this.saveCareer();
+
+		alert(`DISHONORABLE DISCONNECT\nYou abandoned your last online match. Penalty: -${penalty}¥ Hōshōkin.`);
+	},
+
+	pullFromCloud: function() {
+        if (!currentUserUID) return Promise.resolve();
+
+        return db.collection("users").doc(currentUserUID).get()
             .then((doc) => {
                 if (doc.exists) {
                     const data = doc.data();
@@ -7925,13 +7987,12 @@ const game = {
 		// Clear any existing loop to prevent duplicates
 		if (this.idleInterval) clearInterval(this.idleInterval);
 
-		// Run check every 2 seconds, but only trigger based on random chance
-		// This allows for variance (8-12 seconds average)
+		// Check every 4 seconds with a 20% chance per wrestler (~one idle every 20s each).
 		this.idleInterval = setInterval(() => {
-			// Only play idles during Selection Phase (1) or Post-Match (4)
-			// Never interrupt Combat (3) or Tutorials
-			if (this.turnPhase !== 1 && this.turnPhase !== 4) return;
-			if (this.tutorialActive) return;
+			// Only while picking moves (phase 1, or 2 for Player 2 / the online guest)
+			// or after the match (4). Never during combat (3) or the tutorial.
+			if (![1, 2, 4].includes(this.turnPhase)) return;
+			if (this.isTutorial) return;
 
 			// Try to trigger for P1
 			if (Math.random() < 0.20) this.triggerIdle(this.p1, 'p1');
