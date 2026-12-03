@@ -1334,6 +1334,25 @@ class StemMusicEngine {
     }
 };
 
+/* --- SAFE TEXT HELPERS --- */
+// Player names, tournament names and other values that come from other players (via Firestore)
+// must never be inserted into innerHTML as-is, or a crafted name could run code in everyone's browser.
+function escapeHTML(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// Numbers from the network (Hōshōkin, win counts, player counts) are rendered as numbers only.
+function safeNumber(value, fallback = 0) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+}
+
 /* --- GAME CONSTANTS --- */
 const MAX_MOM = 8;
 
@@ -1426,6 +1445,10 @@ const BADGES = {
     'shiko': { icon: '😤', title: 'Shiko (四股)', desc: 'Used the "Build Momentum" action 20 times total in your career.' },
     'kadoban': { icon: '🏮', title: 'Kadoban (角番)', desc: 'Won an Online Match immediately after a 3-game losing streak.' },
     'zensho_streak': { icon: '☀️', title: 'Zenshō (全勝)', desc: 'Reached a 10-match winning streak against Makushita difficulty or higher.' },
+    // These two were already being unlocked online but had no entry here, so they unlocked
+    // silently (no popup, not shown in Records). 'zensho' is what unlocks the Diamond skin.
+    'rensho': { icon: '🔥', title: 'Renshō (連勝)', desc: 'Won 3 ranked online matches in a row.' },
+    'zensho': { icon: '💎', title: 'Mukizu (無傷)', desc: 'Won a ranked online match without losing any Will.' },
 	// DIVISION MASTERY BADGES
     'master_jonokuchi': { 
         title: "Jonokuchi Graduate", 
@@ -5644,7 +5667,16 @@ const game = {
             cosmetics: this.playerCosmetics,
             lastUpdated: timestamp
         };
-		
+
+        // The same users/{uid} document is the "phone book" that invite-by-email searches
+        // (uid / email / name, first written at sign-in). A plain set() replaces the whole
+        // document, so those fields must be written with every save or they get erased and
+        // nobody can find this player by email any more.
+        const authUser = (typeof auth !== 'undefined' && auth.currentUser) ? auth.currentUser : null;
+        masterSave.uid = currentUserUID;
+        masterSave.name = this.getLocalName();
+        if (authUser && authUser.email) masterSave.email = authUser.email.toLowerCase();
+
 		// Save it locally so the game knows when we last pushed!
 		localStorage.setItem('sumo_last_sync', timestamp);
 
@@ -7017,11 +7049,10 @@ const game = {
             return;
         }
         
-        // Append + or ++ based on the player's stage for accurate network syncing
-        const { stage } = this.getExpAndHair();
-        if (stage === 3) buildVal += '++';
-        else if (stage === 2) buildVal += '+';
-		
+        // NOTE: The '+' / '++' Will tier is already appended by confirmBuild (after applying the
+        // online cap / equalizer). It used to be appended a second time here, which turned a
+        // Chonmage/Tsuyamage build ("2+", 16 Will) into "2++" (20 Will) while the menu showed 16.
+
 		// --- NEW: BASHO CPU INTERCEPTOR ---
         if (typeof net !== 'undefined' && net.isBashoCPUMatch) {
             this.mode = 'cpu'; // Switch engine to offline mode
@@ -7232,6 +7263,19 @@ const game = {
 			this.playerBuildMom = Math.min(2, maxAllowedMom);
 		}
 
+		// 4. Online lobbies can cap the build below your career stage. Keep the in-menu selection
+		// inside that cap so a saved high-momentum preference can never start a match at 0 Will.
+		// (The saved preference itself is left alone for future uncapped matches.)
+		const effectiveStage = this.getExpAndHair().stage; // rules-aware
+		let effectiveMaxMom = 2;
+		if (effectiveStage >= 4) effectiveMaxMom = 6;
+		else if (effectiveStage === 3) effectiveMaxMom = 5;
+		else if (effectiveStage === 2) effectiveMaxMom = 4;
+		else if (effectiveStage === 1) effectiveMaxMom = 3;
+		if (typeof this.currentBuildMom === 'number' && this.currentBuildMom > effectiveMaxMom) {
+			this.currentBuildMom = effectiveMaxMom;
+		}
+
 		// Update the career object directly to ensure the next save is clean
 		if (this.career) {
 			this.career.lastBuildMom = this.playerBuildMom;
@@ -7368,8 +7412,12 @@ const game = {
             }
         }
 
-        // Generate the base momentum string
-        let buildString = this.currentBuildMom.toString();
+        // Generate the base momentum string, kept inside the limit for the (capped) stage
+        // so the starting Will can never reach 0.
+        const maxMomForStage = stage >= 4 ? 6 : (stage === 3 ? 5 : (stage === 2 ? 4 : (stage === 1 ? 3 : 2)));
+        const safeMom = Math.max(0, Math.min(Number(this.currentBuildMom) || 0, maxMomForStage));
+        this.currentBuildMom = safeMom;
+        let buildString = safeMom.toString();
 
         // Append the correct modifiers based on the RESTRICTED/BOOSTED stage
         if (stage >= 4) {
@@ -7440,6 +7488,8 @@ const game = {
 		this.updateWindBalance();
 		this.sessionStats = { s_b: 0, s_a: 0, s_d: 0, t_b: 0, t_a: 0, t_d: 0 };
 		this.matchStats = { iron_walls: 0, used_high: false, used_low: false, rounds: 0, lastMove: null, moveStreak: 0, uniqueHits: [], p1BalanceChecksSurvived: 0, p2BalanceChecksSurvived: 0,  };
+		this.pendingQTEParams = null; // Never carry a balance-check wait state into a new match
+		this.queuedOppQTE = null;
 		this.playerHasCycledThisMatch = false;
 		this.lastDamageSource = 'normal';
 		
@@ -7535,8 +7585,9 @@ const game = {
             const p1Label = net.side === 'host' ? myName : opName;
             const p2Label = net.side === 'host' ? opName : myName;
 
-            p1Name.innerHTML = `${p1Label} <span id="p1-hosho-disp" style="color:var(--gold); font-size:0.8em; margin-left:5px;">[${p1Hosho}¥]</span>`;
-            p2Name.innerHTML = `${p2Label} <span id="p2-hosho-disp" style="color:var(--gold); font-size:0.8em; margin-left:5px;">[${p2Hosho}¥]</span>`;
+            // Names and Hōshōkin come from the other player's client, so escape them before rendering.
+            p1Name.innerHTML = `${escapeHTML(p1Label)} <span id="p1-hosho-disp" style="color:var(--gold); font-size:0.8em; margin-left:5px;">[${safeNumber(p1Hosho)}¥]</span>`;
+            p2Name.innerHTML = `${escapeHTML(p2Label)} <span id="p2-hosho-disp" style="color:var(--gold); font-size:0.8em; margin-left:5px;">[${safeNumber(p2Hosho)}¥]</span>`;
         } else if (this.mode === 'cpu' && this.currentOpponentName) {
             // CAREER MODE OVERRIDE
             p1Name.innerText = this.getLocalName(); 
@@ -10248,7 +10299,8 @@ const game = {
 			// --- TRACKING ---      
 			if (this.matchStats.rounds === 1) {
 				if (myMove.name === 'Build Momentum') this.unlockAchievement('matta');
-				if (myMove.name === 'throw') this.unlockAchievement('kachi_age');
+				// Compare the move KEY ('throw' = Tsukaminage), not its display name.
+				if ((isHost ? p1Move : p2Move) === 'throw') this.unlockAchievement('kachi_age');
 			}
 		
 			if (myMove.type.includes('high')) this.matchStats.used_high = true;
@@ -11262,9 +11314,26 @@ const game = {
 		};
 
 		this.p1.hp = Math.max(0, this.p1.hp - d1);
-		if (d1 > 0) this.stats.total_damage_taken = (this.stats.total_damage_taken || 0) + d1; 
+		if (d1 > 0) this.stats.total_damage_taken = (this.stats.total_damage_taken || 0) + d1;
 		this.p2.hp = Math.max(0, this.p2.hp - d2);
-		
+
+		// --- ACHIEVEMENTS THAT HAD NO UNLOCK CHECK (Shini-tai, Henka) ---
+		// Only the local human earns them (Player 1 offline, your own side online).
+		{
+			const amHostSide = (this.mode !== 'online' || (typeof net !== 'undefined' && net.side === 'host'));
+			const meP = amHostSide ? this.p1 : this.p2;
+			const oppP = amHostSide ? this.p2 : this.p1;
+			const dmgDealtByMe = amHostSide ? d2 : d1;
+			const iPerfectBlocked = amHostSide ? p1Perfect : p2Perfect;
+			const oppMoveKey = amHostSide ? p2MoveKey : p1MoveKey;
+
+			// Shini-tai: reduced the opponent to exactly one Will while holding 3+ Momentum.
+			if (dmgDealtByMe > 0 && oppP.hp === 1 && meP.mom >= 3) this.unlockAchievement('shinitai');
+
+			// Henka: perfectly blocked a 3-cost Throw (Tsukaminage) while at 0 Momentum.
+			if (iPerfectBlocked && oppMoveKey === 'throw' && meP.mom === 0) this.unlockAchievement('henka');
+		}
+
 		const p1Interrupted = p1Atk || m1.type === 'util' || m2.type === 'util' || m2.type.includes('def') || (d1 > 0); 
 		
 		const hasActiveHold = document.querySelectorAll('#hold-effect-layer .activity-card').length > 0;
@@ -11484,6 +11553,19 @@ const game = {
 				
 				this.pendingQTEParams = { d1, d2, p1Perfect, p2Perfect, p1Atk, p2Atk, m1, m2, p1MoveKey, p2MoveKey, log };
 				console.log("Waiting for opponent to finish their balance check...");
+
+				// RACE FIX: The opponent may have finished their balance check before this
+				// client got here (slower animations / device). Their result was parked in
+				// queuedOppQTE instead of being dropped, so replay it now if it is for this round.
+				const earlyQTE = this.queuedOppQTE;
+				this.queuedOppQTE = null;
+				if (earlyQTE && earlyQTE.turn === (this.matchStats.rounds || 0)) {
+					setTimeout(() => {
+						if (this.mode === 'online' && this.pendingQTEParams) {
+							this.receiveOpponentQTE(earlyQTE.passed, earlyQTE.goldHits, earlyQTE.turn);
+						}
+					}, 500);
+				}
 				return;
 			}
 		}
@@ -12150,9 +12232,20 @@ const game = {
         };
     },
 
-    receiveOpponentQTE: function(passed, goldHits = 0) {
+    receiveOpponentQTE: function(passed, goldHits = 0, qteTurn) {
         // PATCH 1: Updated variable name to match startBalanceCheck
-        if (!this.pendingQTEParams) return; 
+        if (!this.pendingQTEParams) {
+            // RACE FIX: Result arrived before this client reached its own balance-check
+            // wait state. Park it (instead of dropping it, which froze the match) so
+            // startBalanceCheck can consume it when it gets there.
+            this.queuedOppQTE = {
+                passed: passed,
+                goldHits: goldHits || 0,
+                turn: (qteTurn !== undefined && qteTurn !== null) ? qteTurn : ((this.matchStats && this.matchStats.rounds) || 0)
+            };
+            return;
+        }
+        this.queuedOppQTE = null;
         
         // PATCH 2: Removed oppNum from destructuring (it wasn't in the payload)
         let { d1, d2, p1Perfect, p2Perfect, p1Atk, p2Atk, m1, m2, p1MoveKey, p2MoveKey, log } = this.pendingQTEParams;
@@ -13024,6 +13117,9 @@ const game = {
 		}
 		
 		this.resetAvatars();
+		// Remember the builds before clearing them (needed by end-of-match achievements).
+		const finalP1Build = this.p1.build;
+		const finalP2Build = this.p2.build;
 		this.p1.build = null;
 		this.p2.build = null;
 		
@@ -13125,7 +13221,16 @@ const game = {
 		if (this.stats.total_matches >= 5) this.unlockAchievement('zambara');
 		if (this.matchStats.rounds >= 15) this.unlockAchievement('mizu_iri');
 		if (iWon && this.matchStats.roundsAtOneHP >= 3) this.unlockAchievement('dohyo_giwa');
-		if (iWon && me.build === 'oshi' && me.hp >= 10) this.unlockAchievement('chankonabe');
+		// Chankonabe: won with an Oshi-Zumo (high Will) build without dropping below 10 Will.
+		// Build strings look like "1", "1+" or "2++"; Oshi-Zumo means starting below the
+		// balanced momentum for that Will tier (tier 0 -> 0, tier 1 -> 0-1, tier 2 -> 0-2).
+		{
+			const myBuildStr = String((isHost ? finalP1Build : finalP2Build) || '');
+			const buildTier = myBuildStr.includes('++') ? 2 : (myBuildStr.includes('+') ? 1 : 0);
+			const startMom = parseInt(myBuildStr.replace(/\+/g, ''), 10);
+			const isOshiBuild = myBuildStr !== '' && Number.isFinite(startMom) && startMom <= buildTier;
+			if (iWon && isOshiBuild && me.hp >= 10) this.unlockAchievement('chankonabe');
+		}
 
 		if (this.mode === 'cpu' && (!net || !net.isBashoCPUMatch)) {
 			if (iWon && (this.cpuDiff >= 3)) {
@@ -13353,7 +13458,20 @@ const game = {
 			const milestoneReached = earnedMage || earnedChonmage || earnedTsuyamage || earnedOicho || justRebirthed;
 			
 			resEl.innerHTML = res;
-			
+
+			// Built BEFORE the Basho interceptor below: its CONTINUE button needs this, and
+			// declaring it after the interceptor's early return left it in the temporal dead
+			// zone (ReferenceError on click -> player stuck on the post-match screen).
+			const isBashoEnd = this.mode === 'cpu' && res && (res.includes('Reset') || res.includes('PROMOTED') || res.includes('Retained') || res.includes('RELEGATED') || justRebirthed);
+			const safeCalendar = this.BASHO_CALENDAR || [
+				{ name: "Hatsu Basho", kanji: "初場所", month: "January" }, { name: "Haru Basho", kanji: "春場所", month: "March" },
+				{ name: "Natsu Basho", kanji: "夏場所", month: "May" }, { name: "Nagoya Basho", kanji: "名古屋場所", month: "July" },
+				{ name: "Aki Basho", kanji: "秋場所", month: "September" }, { name: "Kyushu Basho", kanji: "九州場所", month: "November" }
+			];
+			const newIdx = this.career.bashoIndex || 0;
+			const oldIdx = (newIdx - 1 + 6) % 6; 
+			const cinematicContext = { justRebirthed, retiredStage, retiredExp, isBashoEnd, nextSeason: safeCalendar[newIdx], prevSeason: safeCalendar[oldIdx], newHairData };
+
 			// --- BASHO INTERCEPTOR (ONLINE) ---
 			if (net && net.activeBashoId && (this.mode === 'online' || net.isBashoCPUMatch)) {
 				let winnerUID = 'draw';
@@ -13381,7 +13499,7 @@ const game = {
 				let onlinePips = `
 				<div style="margin-top: 15px; margin-bottom: 10px; background: #fffbf0; padding: 15px; border-radius: 4px; border: 2px solid #4a3728; width: 90%; max-width: 400px; margin-left: auto; margin-right: auto; box-shadow: 0 2px 5px rgba(0,0,0,0.1);">
 					<div style="display:flex; justify-content:space-between; margin-bottom:10px; font-weight:bold; font-family:var(--font-ui); color: #4a3728; letter-spacing: 1px;">
-						<span>${net.bashoData.name.toUpperCase()}</span>
+						<span>${escapeHTML(String(net.bashoData.name || '').toUpperCase())}</span>
 						<span style="color: #8b0000;">${history.filter(x=>x==='W').length} - ${history.filter(x=>x==='L').length}</span>
 					</div>
 					<div style="display: grid; grid-template-columns: repeat(${totalRounds}, 1fr); gap: 3px; padding: 4px; background: rgba(0,0,0,0.03); border-radius: 4px;">
@@ -13393,10 +13511,17 @@ const game = {
 				onlinePips += `</div></div>`;
 				res += onlinePips;
 				resEl.innerHTML = res;
+				// Remember how this bout actually ended, so a later "opponent withdrew"
+				// check can never overwrite a result that was really played out.
+				net.bashoLocalResult = { matchId: activeMatchId, winnerUID: winnerUID };
 				if (iWon || isDraw || net.isBashoCPUMatch) { net.reportBashoResult(winnerUID); }
 
+				// The button may still be hidden/disabled from an earlier round's waiting state.
+				btn.classList.remove('hidden');
 				if (net.bashoFinished || (net.bashoData && net.bashoData.status === 'finished')) {
 					btn.innerText = "TOURNAMENT COMPLETE (CONTINUE)";
+					btn.classList.remove('pulsing-text');
+					btn.disabled = false;
 					btn.onclick = () => {
 						net.leaveBashoLobby();
 						if (typeof this.abortPromotionCeremony === 'function') this.abortPromotionCeremony();
@@ -13409,6 +13534,13 @@ const game = {
 					btn.classList.add('pulsing-text');
 					btn.disabled = true;
 				}
+				// EXIT during a tournament = withdraw cleanly, so the other players' bouts
+				// against us are forfeited instead of waiting forever.
+				if (exitBtn) {
+					exitBtn.onclick = () => {
+						if (typeof net.withdrawFromBasho === 'function') net.withdrawFromBasho();
+					};
+				}
 				document.getElementById('post-match-overlay').classList.remove('hidden');
 				return; 
 			}
@@ -13417,15 +13549,6 @@ const game = {
 				setTimeout(() => { if (typeof sound !== 'undefined' && sound.enabled) sound.play('calendar_drop'); }, 650); 
 			}
 
-			const isBashoEnd = this.mode === 'cpu' && res && (res.includes('Reset') || res.includes('PROMOTED') || res.includes('Retained') || res.includes('RELEGATED') || justRebirthed);
-			const safeCalendar = this.BASHO_CALENDAR || [
-				{ name: "Hatsu Basho", kanji: "初場所", month: "January" }, { name: "Haru Basho", kanji: "春場所", month: "March" },
-				{ name: "Natsu Basho", kanji: "夏場所", month: "May" }, { name: "Nagoya Basho", kanji: "名古屋場所", month: "July" },
-				{ name: "Aki Basho", kanji: "秋場所", month: "September" }, { name: "Kyushu Basho", kanji: "九州場所", month: "November" }
-			];
-			const newIdx = this.career.bashoIndex || 0;
-			const oldIdx = (newIdx - 1 + 6) % 6; 
-			const cinematicContext = { justRebirthed, retiredStage, retiredExp, isBashoEnd, nextSeason: safeCalendar[newIdx], prevSeason: safeCalendar[oldIdx], newHairData };
 
 			if (exitBtn) {
 				exitBtn.onclick = () => {
@@ -14556,8 +14679,14 @@ const game = {
 
             if (iWon) {
                 this.career.quickPlay.online.wins++;
-                this.onlineStreak++;
+                // onlineStreak starts undefined on a fresh page load; undefined++ is NaN,
+                // which meant Renshō could never unlock until you had lost once.
+                this.onlineStreak = (this.onlineStreak || 0) + 1;
                 this.career.stats.loss_streak = 0; 
+
+                // Kadoban: won a ranked online match right after 3+ ranked online losses in a row.
+                if ((this.career.stats.online_loss_streak || 0) >= 3) this.unlockAchievement('kadoban');
+                this.career.stats.online_loss_streak = 0;
 
                 if (this.onlineStreak >= 3) this.unlockAchievement('rensho');
                 if (opHosho >= 2000) this.unlockAchievement('kinboshi');
@@ -14588,6 +14717,7 @@ const game = {
 
             } else if (!isDraw) {
                 this.onlineStreak = 0;
+                this.career.stats.online_loss_streak = (this.career.stats.online_loss_streak || 0) + 1;
 
                 // 1. Calculate opponent's dynamic gain (Base 50 + 15% Underdog Bonus)
                 let winnerGain = 50 + Math.max(0, Math.floor(-gap * 0.15));
@@ -15109,74 +15239,58 @@ const game = {
 			const bestMove = this.decodeBrainOutput(rawOutputs, p2AIState);
 			let finalMoveId = bestMove.id;
 
-			const p1MoveObj = MOVES[this.p1.move];
 			const finalMoveObj = MOVES[finalMoveId];
 
+			// --- READING THE PLAYER (FAIR) ---
+			// The CPU only uses what a human opponent could also see: the player's Momentum,
+			// which of their attacks they can afford (and haven't had sealed), and their
+			// high/low habits so far. It never looks at the move the player has already
+			// locked in. Higher divisions apply this read more often.
 			const reflexMap = { 'tutorial': 0.00, 0: 0.25, 1: 0.35, 2: 0.55, 3: 0.75, 4: 0.85, 5: 1.00 };
-			const reflexChance = reflexMap[this.cpuDiff] || 0.50;
+			const reflexChance = Object.prototype.hasOwnProperty.call(reflexMap, this.cpuDiff) ? reflexMap[this.cpuDiff] : 0.50;
 			const rankName = this.DIVISIONS[this.cpuDiff] ? this.DIVISIONS[this.cpuDiff].name.toUpperCase() : "TUTORIAL";
 
-			if (finalMoveId === 'h_block' || finalMoveId === 'l_block') {
-				if (p1MoveObj && p1MoveObj.type.includes('atk')) {
-					if (Math.random() < reflexChance) {
-						const isHighAttack = p1MoveObj.type.includes('high');
-						const correctBlock = isHighAttack ? 'h_block' : 'l_block';
-						const wrongBlock = isHighAttack ? 'l_block' : 'h_block';
+			if (Math.random() < reflexChance) {
+				if (finalMoveId === 'h_block' || finalMoveId === 'l_block') {
+					// Guess the height: weight each attack the player can afford right now by its
+					// damage, then by how often they have gone high vs low this bout.
+					const p1Sealed = this.p1.disabledMoves || [];
+					let highWeight = 0;
+					let lowWeight = 0;
+					(this.playerLoadout || []).forEach(moveId => {
+						const m = MOVES[moveId];
+						if (!m || !m.type.includes('atk') || p1Sealed.includes(moveId) || this.p1.mom < m.cost) return;
+						const w = 1 + (m.dmg || 0);
+						if (m.type.includes('high')) highWeight += w;
+						else if (m.type.includes('low')) lowWeight += w;
+					});
 
-						let affordableHigh = 0;
-						let affordableLow = 0;
-
-						this.playerLoadout.forEach(moveId => {
-							const m = MOVES[moveId];
-							if (m && m.type.includes('atk') && this.p1.mom >= m.cost) {
-								if (m.type.includes('high')) affordableHigh++;
-								if (m.type.includes('low')) affordableLow++;
-							}
-						});
-
-						const totalAffordable = affordableHigh + affordableLow;
-						const floor = this.cpuDiff >= 4 ? 0.75 : 0.5; 
-						let blockChance = floor;
-
-						if (totalAffordable > 0) {
-							let weightedRatio = isHighAttack ? (affordableHigh / totalAffordable) : (affordableLow / totalAffordable);
-							blockChance = Math.max(floor, weightedRatio);
-						}
-
-						if (Math.random() < blockChance) finalMoveId = correctBlock;
-						else finalMoveId = wrongBlock;
-						console.log(`[AI Block Math] Rank: ${rankName} | Passed Reflex Check! | Chance of Perfect Block: ${Math.round(blockChance * 100)}%`);
-					} else {
-						console.log(`[AI Block Math] Rank: ${rankName} | Failed Reflex Check. Guessing blindly.`);
+					if (highWeight + lowWeight > 0) {
+						highWeight *= (this.p1.highUsed || 0) + 1;
+						lowWeight *= (this.p1.lowUsed || 0) + 1;
+						const highChance = highWeight / (highWeight + lowWeight);
+						finalMoveId = Math.random() < highChance ? 'h_block' : 'l_block';
+						console.log(`[AI Block Read] Rank: ${rankName} | Read the threat: ${Math.round(highChance * 100)}% high.`);
 					}
 				}
-			}
-			else if (finalMoveObj && finalMoveObj.type.includes('atk')) {
-				if (p1MoveObj && p1MoveObj.type.includes('atk')) {
-					if (Math.random() < reflexChance) {
-						let bestAttackId = finalMoveId; 
-						let maxCost = -1;
+				else if (finalMoveObj && finalMoveObj.type.includes('atk')) {
+					// Commit: if attacking anyway, use the strongest affordable, unsealed attack.
+					let bestAttackId = finalMoveId;
+					let maxCost = -1;
 
-						this.cpuLoadout.forEach(moveId => {
-							const m = MOVES[moveId];
-							const isSealed = (this.p2.disabledMoves || []).includes(moveId);
-							if (m && m.type.includes('atk') && this.p2.mom >= m.cost && !isSealed) {
-								if (m.cost > maxCost) {
-									maxCost = m.cost;
-									bestAttackId = moveId;
-								}
-							}
-						});
-
-						if (maxCost >= p1MoveObj.cost) {
-							finalMoveId = bestAttackId;
-							console.log(`[AI Attack Math] Rank: ${rankName} | Passed Reflex Check! Upgraded kimarite.`);
-						} else {
-							console.log(`[AI Attack Math] Rank: ${rankName} | Passed Reflex Check, lacks momentum.`);
+					(this.cpuLoadout || []).forEach(moveId => {
+						const m = MOVES[moveId];
+						const isSealed = (this.p2.disabledMoves || []).includes(moveId);
+						if (m && m.type.includes('atk') && this.p2.mom >= m.cost && !isSealed && m.cost > maxCost) {
+							maxCost = m.cost;
+							bestAttackId = moveId;
 						}
-					} else {
-						console.log(`[AI Attack Math] Rank: ${rankName} | Failed Reflex Check.`);
+					});
+
+					if (bestAttackId !== finalMoveId) {
+						console.log(`[AI Attack Read] Rank: ${rankName} | Committed to ${bestAttackId}.`);
 					}
+					finalMoveId = bestAttackId;
 				}
 			}
 			
@@ -16345,10 +16459,16 @@ const game = {
             title = "Mage (Medium Length)";
         }
 
-        // If we are online and NOT ignoring rules, clamp the stage directly from the net object
+        // If we are online and NOT ignoring rules, apply the lobby's build cap.
+        // The cap only LIMITS players above it. Raising everyone to the cap only happens when the
+        // host explicitly turned on "equalize builds" (Basho option).
         if (!ignoreRules && this.mode === 'online' && typeof net !== 'undefined' && net.matchRules && net.matchRules.maxBuild !== undefined) {
-            stage = net.matchRules.maxBuild;
-            
+            const rawCap = Number(net.matchRules.maxBuild);
+            if (Number.isFinite(rawCap)) {
+                const cap = Math.max(0, Math.min(4, Math.floor(rawCap)));
+                stage = net.matchRules.equalizeBuilds ? cap : Math.min(stage, cap);
+            }
+
             // Sync the title to match the enforced stage
             if (stage === 4) title = "Ōichōmage (Full Top Knot)";
             else if (stage === 3) title = "Tsuyamage (Glossy Top Knot)";
@@ -16390,6 +16510,17 @@ const net = {
 	bashoUnsubscribe: null,
 
 	reset: function() {
+		// Leaving while a tournament is in progress (EXIT, menu, matchmaking...) used to
+		// vanish silently and freeze every bout scheduled against us. Flag the departure so
+		// the remaining players' bouts resolve as forfeits instead.
+		if (this.activeBashoId && this.bashoData && this.bashoData.status === 'playing' && !this.bashoFinished) {
+			this.markBashoDeparture(this.activeBashoId);
+		}
+		window.removeEventListener('beforeunload', this.bashoUnloadHook);
+		this.bashoForfeitClaimed = null;
+		this.bashoLocalResult = null;
+		this.bashoBackstopSent = {};
+
 		if (this.matchId) {
 			try { 
 				db.collection("matches").doc(this.matchId).update({ status: 'disconnected' }); 
@@ -16436,6 +16567,7 @@ const net = {
 		if (postBtn) { 
 			postBtn.disabled = false; 
 			postBtn.innerText = "REMATCH"; 
+			postBtn.classList.remove('hidden', 'pulsing-text');
 		}
 		
 		localStorage.removeItem('sumo_last_sync');
@@ -16700,7 +16832,7 @@ const net = {
 				if (oppData.qteTurn !== undefined && oppData.qteTurn > this.oppQTEProcessedTurn) {
 					this.oppQTEProcessedTurn = oppData.qteTurn;
 					if (typeof game.receiveOpponentQTE === 'function') {
-						game.receiveOpponentQTE(oppData.qteResult, oppData.qteGoldHits || 0);
+						game.receiveOpponentQTE(oppData.qteResult, oppData.qteGoldHits || 0, oppData.qteTurn);
 					}
 				}
 				
@@ -17059,13 +17191,120 @@ const net = {
 		}
 	},
 
+	// --- BASHO DEPARTURES ---
+	// A player who leaves mid-tournament keeps their entry (the schedule and standings still
+	// point at it) but is flagged as gone. Older clients delete the entry instead; both
+	// cases count as "gone" below.
+	isBashoPlayerGone: function(data, uid) {
+		if (!uid || uid === 'BYE' || String(uid).startsWith('cpu_')) return false;
+		const p = (data && data.players) ? data.players[uid] : null;
+		return !p || p.left === true || p.status === 'left';
+	},
+
+	// The host normally scores CPU-vs-CPU bouts. If the host has left, the first remaining
+	// human (same answer on every client) takes over so the round can still finish.
+	getBashoActingHost: function(data) {
+		if (!data || !data.players) return null;
+		if (data.hostUID && !this.isBashoPlayerGone(data, data.hostUID)) return data.hostUID;
+		const humans = Object.keys(data.players)
+			.filter(uid => !String(uid).startsWith('cpu_') && !this.isBashoPlayerGone(data, uid))
+			.sort();
+		return humans[0] || null;
+	},
+
+	markBashoDeparture: function(tourneyId) {
+		const uid = window.currentUserUID;
+		if (!tourneyId || !uid) return Promise.resolve();
+		try {
+			return db.collection("tournaments").doc(tourneyId).update({
+				[`players.${uid}.left`]: true,
+				[`players.${uid}.status`]: 'left'
+			}).catch(err => console.log("Basho departure note failed:", err));
+		} catch (e) {
+			return Promise.resolve();
+		}
+	},
+
+	// Closing the tab: flag the departure mid-tournament, or drop out of the lobby so a
+	// ghost entry doesn't get paired when the host starts.
+	bashoUnloadHook: function() {
+		if (!net.activeBashoId || !net.bashoData) return;
+		const status = net.bashoData.status;
+		if (status === 'playing' && !net.bashoFinished) {
+			net.markBashoDeparture(net.activeBashoId);
+		} else if (status === 'lobby' && net.bashoData.hostUID !== window.currentUserUID && window.currentUserUID) {
+			try {
+				db.collection("tournaments").doc(net.activeBashoId).update({
+					[`players.${window.currentUserUID}`]: firebase.firestore.FieldValue.delete()
+				}).catch(() => {});
+			} catch (e) {}
+		}
+	},
+
+	// EXIT from the post-match screen while in a tournament.
+	withdrawFromBasho: function() {
+		const midTournament = !!(this.bashoData && this.bashoData.status === 'playing' && !this.bashoFinished);
+		if (midTournament && !confirm("Leave the tournament? Your remaining bouts will be forfeited.")) return;
+		if (typeof game.abortPromotionCeremony === 'function') game.abortPromotionCeremony();
+		this.leaveBashoLobby();
+		if (typeof game.exitToMenu === 'function') game.exitToMenu();
+	},
+
+	// Our opponent for this round has left the tournament: take the bout by forfeit
+	// (or, if we already played it out here, record the real result) and wait for the round.
+	claimBashoForfeit: function(myPairing) {
+		const matchId = myPairing.matchId;
+		if (this.bashoForfeitClaimed === matchId) return;
+		this.bashoForfeitClaimed = matchId;
+
+		const localWinner = (this.bashoLocalResult && this.bashoLocalResult.matchId === matchId) ? this.bashoLocalResult.winnerUID : null;
+		if (myPairing.winner === null) this.reportBashoResult(localWinner || window.currentUserUID, matchId);
+		if (localWinner) return; // Bout was played to the end here; its result screen is already up.
+
+		// Stop listening to any bout we were attached to (a half-started one with the departed
+		// opponent, or last round's finished one).
+		if (this.unsubscribe) { this.unsubscribe(); this.unsubscribe = null; }
+		if (this.tempJoinSub) { this.tempJoinSub(); this.tempJoinSub = null; }
+		this.matchId = null;
+
+		if (typeof game.stopCrowdLoop === 'function') game.stopCrowdLoop();
+		localStorage.removeItem('sumo_rage_quit_guard');
+
+		document.querySelectorAll('.overlay').forEach(el => el.classList.add('hidden'));
+		document.body.classList.add('game-over-active');
+		const overlay = document.getElementById('post-match-overlay');
+		if (overlay) overlay.classList.remove('hidden');
+		const resEl = document.getElementById('post-match-res');
+		if (resEl) resEl.innerHTML = "OPPONENT WITHDREW FROM THE BASHO.<br>You win by forfeit.<br><span class='pulsing-text'>WAITING FOR NEXT ROUND...</span>";
+		const btn = document.getElementById('btn-post-action');
+		if (btn) {
+			btn.classList.remove('hidden');
+			btn.innerText = "WAITING...";
+			btn.disabled = true;
+		}
+		const exitBtn = document.getElementById('btn-exit');
+		if (exitBtn) exitBtn.onclick = () => this.withdrawFromBasho();
+	},
+
 	handleDisconnect: function() {
 		if (typeof game.stopCrowdLoop === 'function') game.stopCrowdLoop();
 		localStorage.removeItem('sumo_rage_quit_guard');
 
 		if (this.activeBashoId && this.bashoData && this.bashoData.status === 'playing') {
+			const deadMatchId = this.matchId;
+			this.bashoForfeitClaimed = deadMatchId; // don't let the next snapshot re-open this bout
+
+			// Opponent left from the results screen of a bout that already finished here:
+			// keep the real result, no "forfeit" popup.
+			if (deadMatchId && this.bashoLocalResult && this.bashoLocalResult.matchId === deadMatchId) {
+				this.reportBashoResult(this.bashoLocalResult.winnerUID, deadMatchId);
+				if (this.unsubscribe) { this.unsubscribe(); this.unsubscribe = null; }
+				this.matchId = null;
+				return;
+			}
+
 			alert("Your opponent fled! You win by forfeit. Advancing...");
-			this.reportBashoResult(window.currentUserUID);
+			this.reportBashoResult(window.currentUserUID, deadMatchId || null);
 			
 			if (this.unsubscribe) {
 				this.unsubscribe();
@@ -17078,9 +17317,12 @@ const net = {
 			document.getElementById('post-match-res').innerHTML = "OPPONENT FORFEIT.<br><span class='pulsing-text'>WAITING FOR NEXT ROUND...</span>";
 			const btn = document.getElementById('btn-post-action');
 			if (btn) {
+				btn.classList.remove('hidden');
 				btn.innerText = "WAITING...";
 				btn.disabled = true;
 			}
+			const exitBtn = document.getElementById('btn-exit');
+			if (exitBtn) exitBtn.onclick = () => this.withdrawFromBasho();
 			return;
 		}
 
@@ -17233,7 +17475,7 @@ const net = {
 
 			snapshot.forEach(doc => {
 				const data = doc.data();
-				const playerCount = Object.keys(data.players || {}).length;
+				const playerCount = Object.values(data.players || {}).filter(p => p && p.left !== true && p.status !== 'left').length;
 				
 				if (playerCount >= data.maxPlayers) return;
 
@@ -17255,11 +17497,11 @@ const net = {
 
 				tourneyCard.innerHTML = `
 					<div style="text-align: left;">
-						<div style="font-family: var(--font-title); font-size: 1.2rem; color: var(--ink-color);">${data.name}</div>
-						<div style="font-family: var(--font-ui); font-size: 0.8rem; color: #666;">Host: ${hostName}</div>
+						<div style="font-family: var(--font-title); font-size: 1.2rem; color: var(--ink-color);">${escapeHTML(data.name)}</div>
+						<div style="font-family: var(--font-ui); font-size: 0.8rem; color: #666;">Host: ${escapeHTML(hostName)}</div>
 					</div>
 					<div style="text-align: right; font-family: var(--font-ui);">
-						<div style="font-weight: bold; color: #8b0000; font-size: 1.1rem;">${playerCount} / ${data.maxPlayers}</div>
+						<div style="font-weight: bold; color: #8b0000; font-size: 1.1rem;">${safeNumber(playerCount)} / ${safeNumber(data.maxPlayers)}</div>
 						<div style="font-size: 0.7rem; color: #999;">PLAYERS</div>
 					</div>
 				`;
@@ -17346,7 +17588,10 @@ const net = {
 			rules.equalizeBuilds = equalizeCheckbox.checked;
 		}
 		
-		let playersMap = { ...this.bashoData.players };
+		let playersMap = {};
+		Object.keys(this.bashoData.players || {}).forEach(uid => {
+			if (!this.isBashoPlayerGone(this.bashoData, uid)) playersMap[uid] = this.bashoData.players[uid];
+		});
 		
 		if (rules.cpuFill) {
 			const currentCount = Object.keys(playersMap).length;
@@ -17453,7 +17698,7 @@ const net = {
 				if (!doc.exists || doc.data().status !== "lobby") throw "Tournament is no longer available.";
 				
 				const data = doc.data();
-				const playerCount = Object.keys(data.players || {}).length;
+				const playerCount = Object.values(data.players || {}).filter(p => p && p.left !== true && p.status !== 'left').length;
 				
 				if (playerCount >= data.maxPlayers) throw "Tournament is already full!";
 
@@ -17494,6 +17739,12 @@ const net = {
 			this.bashoUnsubscribe = null;
 		}
 
+		this.bashoBackstopSent = {};
+		this.bashoForfeitClaimed = null;
+		this.bashoLocalResult = null;
+		window.removeEventListener('beforeunload', this.bashoUnloadHook);
+		window.addEventListener('beforeunload', this.bashoUnloadHook);
+
 		this.bashoUnsubscribe = db.collection("tournaments").doc(tourneyId).onSnapshot(doc => {
 			if (!doc.exists) {
 				if (this.bashoUnsubscribe) {
@@ -17519,7 +17770,7 @@ const net = {
 
 			const data = doc.data();
 			this.bashoData = data;
-			const playersList = Object.keys(data.players);
+			const playersList = Object.keys(data.players || {}).filter(uid => !this.isBashoPlayerGone(data, uid));
 			
 			const hostName = data.players[data.hostUID] ? data.players[data.hostUID].name : "Unknown Host";
 			document.getElementById('lobby-basho-name').innerText = data.name;
@@ -17568,7 +17819,7 @@ const net = {
 							<div style="width: 40px; height: 40px; position: relative;">
 								<div style="transform: scale(0.65); transform-origin: top left; position: absolute; top: 0; left: 0;">
 									
-									<div id="lobby-avatar-${uid}" class="rikishi ${hairClass} ${skinClass} ${mawClass}" style="--breathe-delay: ${breatheDelay}s;">
+									<div id="lobby-avatar-${escapeHTML(uid)}" class="rikishi ${hairClass} ${skinClass} ${mawClass}" style="--breathe-delay: ${breatheDelay}s;">
 										<div class="top-knot"></div>
 										
 										<div class="mawashi-stripes"></div>
@@ -17576,9 +17827,9 @@ const net = {
 									
 								</div>
 							</div>
-							<span style="font-size: 1.1rem; padding-top: 5px;">${isHost ? '👑 ' : ''}<strong>${p.name}</strong></span>
+							<span style="font-size: 1.1rem; padding-top: 5px;">${isHost ? '👑 ' : ''}<strong>${escapeHTML(p.name)}</strong></span>
 						</div>
-						<span style="color:var(--gold); font-family: var(--font-ui); font-weight: bold; font-size: 1.1rem; padding-top: 5px;">${p.hosho}¥</span>
+						<span style="color:var(--gold); font-family: var(--font-ui); font-weight: bold; font-size: 1.1rem; padding-top: 5px;">${safeNumber(p.hosho)}¥</span>
 					</div>`;
 			});
 
@@ -17685,9 +17936,14 @@ const net = {
 				}
 				
 				const data = doc.data();
+				const players = data.players || {};
 				const roundIdx = data.currentRound;
-				const schedule = JSON.parse(JSON.stringify(data.schedule)); 
+				const schedule = JSON.parse(JSON.stringify(data.schedule || {})); 
 				const roundData = schedule[roundIdx];
+				if (!Array.isArray(roundData)) {
+					console.log("[BASHO DEBUG] ❌ No schedule for the current round.");
+					return;
+				}
 
 				let pairIdx = -1;
 				if (targetMatchId) {
@@ -17712,12 +17968,16 @@ const net = {
 				const updatePayload = { schedule: schedule };
 
 				if (winnerUID !== 'draw') {
-					const currentWins = data.players[winnerUID].wins || 0;
-					updatePayload[`players.${winnerUID}.wins`] = currentWins + 1;
+					// A player who left (older clients delete their entry) must not crash the
+					// transaction - that froze the whole tournament.
+					if (players[winnerUID]) {
+						const currentWins = players[winnerUID].wins || 0;
+						updatePayload[`players.${winnerUID}.wins`] = currentWins + 1;
+					}
 
 					const loserUID = roundData[pairIdx].p1 === winnerUID ? roundData[pairIdx].p2 : roundData[pairIdx].p1;
-					if (loserUID !== 'BYE') {
-						const currentLosses = data.players[loserUID].losses || 0;
+					if (loserUID !== 'BYE' && players[loserUID]) {
+						const currentLosses = players[loserUID].losses || 0;
 						updatePayload[`players.${loserUID}.losses`] = currentLosses + 1;
 					}
 				}
@@ -17733,7 +17993,7 @@ const net = {
 						console.log(`[BASHO DEBUG] 🏆 TOURNAMENT FINISHED! Pushing status update.`);
 						
 						if (winnerUID === window.currentUserUID) {
-							const humanPlayers = Object.values(data.players).filter(p => !p.isCPU).length;
+							const humanPlayers = Object.values(players).filter(p => p && !p.isCPU).length;
 							if (humanPlayers >= 8 && typeof game !== 'undefined') {
 								game.unlockAchievement('basho_fire');
 							}
@@ -17748,8 +18008,10 @@ const net = {
 
 				transaction.update(tourneyRef, updatePayload);
 			});
+			return true;
 		} catch (err) {
 			console.error("[BASHO DEBUG] 🚨 Transaction failed:", err);
+			return false;
 		}
 	},
 
@@ -17762,7 +18024,11 @@ const net = {
 			currentRound: 0
 		};
 
-		Object.keys(this.bashoData.players).forEach(uid => {
+		Object.keys(this.bashoData.players || {}).forEach(uid => {
+			if (this.isBashoPlayerGone(this.bashoData, uid)) {
+				updates[`players.${uid}`] = firebase.firestore.FieldValue.delete();
+				return;
+			}
 			updates[`players.${uid}.wins`] = 0;
 			updates[`players.${uid}.losses`] = 0;
 			updates[`players.${uid}.status`] = 'waiting';
@@ -17781,16 +18047,12 @@ const net = {
 			
 			if (btn && overlay && !overlay.classList.contains('hidden')) {
 				btn.innerText = "TOURNAMENT COMPLETE (CONTINUE)";
-				btn.classList.remove('pulsing-text');
+				btn.classList.remove('pulsing-text', 'hidden');
 				btn.disabled = false;
 				btn.onclick = () => {
 					this.leaveBashoLobby(); 
-					if (typeof this.abortPromotionCeremony === 'function') this.abortPromotionCeremony();
-					if (typeof this.playCinematicExit === 'function') {
-						this.playCinematicExit(() => game.exitToMenu(), cinematicContext);
-					} else if (typeof game.exitToMenu === 'function') {
-						game.exitToMenu(); 
-					}
+					if (typeof game.abortPromotionCeremony === 'function') game.abortPromotionCeremony();
+					if (typeof game.exitToMenu === 'function') game.exitToMenu();
 				};
 			}
 			return; 
@@ -17808,7 +18070,10 @@ const net = {
 			game.applyDohyoTheme(bashoDohyo);
 		}
 
-		if (amIHost) {
+		if (!this.bashoBackstopSent) this.bashoBackstopSent = {};
+		const actingHost = this.getBashoActingHost(data);
+
+		if (amIHost || actingHost === window.currentUserUID) {
 			roundData.forEach(match => {
 				if (match.winner === null && match.p1 !== 'BYE' && match.p2 !== 'BYE' && match.p1.startsWith('cpu_') && match.p2.startsWith('cpu_')) {
 					const p1Data = data.players[match.p1];
@@ -17826,8 +18091,41 @@ const net = {
 			});
 		}
 
+		// Bouts involving a player who has left are settled by whoever sees them first:
+		// departed vs CPU -> CPU wins, departed vs departed/BYE -> no contest. A remaining
+		// human gets the win (their own client also claims it below, with a proper screen).
+		// The transaction ignores a bout that already has a result, so repeats are harmless.
+		roundData.forEach(match => {
+			if (match.winner !== null) return;
+			if (match.p1 === window.currentUserUID || match.p2 === window.currentUserUID) return;
+			const p1Gone = this.isBashoPlayerGone(data, match.p1);
+			const p2Gone = this.isBashoPlayerGone(data, match.p2);
+			if (!p1Gone && !p2Gone) return;
+			if (this.bashoBackstopSent[match.matchId]) return;
+
+			let winner = 'draw';
+			if (!(p1Gone && p2Gone)) {
+				const stayer = p1Gone ? match.p2 : match.p1;
+				winner = stayer === 'BYE' ? 'draw' : stayer;
+			}
+			this.bashoBackstopSent[match.matchId] = true;
+			console.log(`[BASHO DEBUG] 🚪 Settling ${match.matchId} (player left) -> ${winner}`);
+			this.reportBashoResult(winner, match.matchId).then(ok => {
+				if (!ok && this.bashoBackstopSent) delete this.bashoBackstopSent[match.matchId];
+			});
+		});
+
 		const myPairing = roundData.find(p => p.p1 === window.currentUserUID || p.p2 === window.currentUserUID);
 		if (!myPairing) return; 
+
+		// Our opponent this round has left the tournament.
+		const myOpponent = myPairing.p1 === window.currentUserUID ? myPairing.p2 : myPairing.p1;
+		if (this.isBashoPlayerGone(data, myOpponent) && this.bashoForfeitClaimed !== myPairing.matchId) {
+			this.claimBashoForfeit(myPairing);
+			return;
+		}
+		// Already settled by forfeit: stay on the waiting screen instead of re-opening the bout.
+		if (this.bashoForfeitClaimed === myPairing.matchId) return;
 
 		if (myPairing.winner !== null) {
 			if (!document.getElementById('post-match-overlay').classList.contains('hidden')) {
@@ -17931,9 +18229,11 @@ const net = {
 		document.querySelectorAll('.overlay').forEach(el => el.classList.add('hidden'));
 		document.getElementById('basho-results-screen').classList.remove('hidden');
 
-		const playerArray = Object.keys(data.players).map(uid => {
-			return { uid: uid, ...data.players[uid] };
-		});
+		const playerArray = Object.keys(data.players || {})
+			.filter(uid => data.players[uid] && data.players[uid].name !== undefined)
+			.map(uid => {
+				return { uid: uid, ...data.players[uid] };
+			});
 
 		playerArray.sort((a, b) => {
 			if (b.wins !== a.wins) return b.wins - a.wins;
@@ -17988,11 +18288,11 @@ const net = {
 					<div style="display: flex; justify-content: space-between; align-items: center;">
 						<div style="${rankStyle}">
 							<span style="display: inline-block; width: 35px; opacity: 0.8;">#${index + 1}</span>
-							<span>${medal}${player.name}</span>
+							<span>${medal}${escapeHTML(player.name)}${(player.left === true || player.status === 'left') ? ' <span style="opacity:0.6; font-size:0.85em;">(withdrew)</span>' : ''}</span>
 						</div>
 						<div style="font-family: var(--font-ui); text-align: right;">
-							<span style="color: #27ae60; font-weight: bold; margin-right: 15px; font-size: 1.1rem;">${player.wins}W - ${player.losses}L</span>
-							<span style="color: var(--gold); font-size: 0.9em; opacity: 0.8;">[${player.hosho}¥]</span>
+							<span style="color: #27ae60; font-weight: bold; margin-right: 15px; font-size: 1.1rem;">${safeNumber(player.wins)}W - ${safeNumber(player.losses)}L</span>
+							<span style="color: var(--gold); font-size: 0.9em; opacity: 0.8;">[${safeNumber(player.hosho)}¥]</span>
 						</div>
 					</div>
 					${pipsHtml}
@@ -18061,7 +18361,11 @@ const net = {
 	leaveBashoLobby: async function() {
 		if (!this.activeBashoId) return;
 
-		if (this.bashoData && this.bashoData.hostUID === window.currentUserUID) {
+		const midTournament = !!(this.bashoData && this.bashoData.status === 'playing' && !this.bashoFinished);
+
+		// In the lobby / after the results the host leaving closes the tournament. Mid-tournament
+		// the host just withdraws like anyone else, so the other players can finish.
+		if (!midTournament && this.bashoData && this.bashoData.hostUID === window.currentUserUID) {
 			this.disbandBasho();
 			return;
 		}
@@ -18076,9 +18380,15 @@ const net = {
 		this.bashoData = null;
 
 		try {
-			await db.collection("tournaments").doc(tourneyId).update({
-				[`players.${window.currentUserUID}`]: firebase.firestore.FieldValue.delete()
-			});
+			if (midTournament) {
+				// Keep the entry (schedule + standings reference it) but flag it, so every
+				// remaining bout against us is settled as a forfeit instead of waiting forever.
+				await this.markBashoDeparture(tourneyId);
+			} else {
+				await db.collection("tournaments").doc(tourneyId).update({
+					[`players.${window.currentUserUID}`]: firebase.firestore.FieldValue.delete()
+				});
+			}
 		} catch(e) { 
 			console.log("Silent exit from basho"); 
 		}
