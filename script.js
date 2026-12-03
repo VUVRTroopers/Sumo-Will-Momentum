@@ -1348,6 +1348,14 @@ function escapeHTML(value) {
 }
 
 // Numbers from the network (Hōshōkin, win counts, player counts) are rendered as numbers only.
+// SHA-256 of a string as lowercase hex (used for the private email lookup). Returns null
+// where the browser offers no Web Crypto (non-HTTPS pages).
+async function sha256Hex(text) {
+    if (!(window.crypto && window.crypto.subtle && typeof TextEncoder !== 'undefined')) return null;
+    const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
 function safeNumber(value, fallback = 0) {
     const n = Number(value);
     return Number.isFinite(n) ? n : fallback;
@@ -4957,6 +4965,13 @@ const game = {
 						email: user.email.toLowerCase(), // Always store lowercase for easier searching
 						name: game.getLocalName()
 					}, { merge: true });
+
+					// Invite-by-Gmail lookup entry: hashed address -> account. Lets others find this
+					// player by typing the exact address, without profiles (and emails) being
+					// readable by everyone. Rejected harmlessly until the new rules are published.
+					sha256Hex(user.email.trim().toLowerCase())
+						.then(hash => hash ? db.collection("emailIndex").doc(hash).set({ uid: user.uid }) : null)
+						.catch(err => console.log("Email lookup entry not saved:", err && err.message));
 				}
 
 				const uidDisplay = document.getElementById('uid-text');
@@ -5668,10 +5683,10 @@ const game = {
             lastUpdated: timestamp
         };
 
-        // The same users/{uid} document is the "phone book" that invite-by-email searches
-        // (uid / email / name, first written at sign-in). A plain set() replaces the whole
-        // document, so those fields must be written with every save or they get erased and
-        // nobody can find this player by email any more.
+        // uid / email / name are first written at sign-in. A plain set() replaces the whole
+        // document, so they are written with every save or they would be erased. (Invite by
+        // email now uses the hashed emailIndex collection; the old search over profiles is
+        // only a fallback until the tightened rules make profiles private to their owner.)
         const authUser = (typeof auth !== 'undefined' && auth.currentUser) ? auth.currentUser : null;
         masterSave.uid = currentUserUID;
         masterSave.name = this.getLocalName();
@@ -16908,6 +16923,32 @@ const net = {
 		document.getElementById('online-main').classList.remove('hidden');
 	},
 
+	// Find a player's account from their exact email address.
+	lookupUIDByEmail: async function(email) {
+		const clean = String(email).trim().toLowerCase();
+
+		// 1. Private lookup: emailIndex/{sha256(email)} -> { uid }
+		try {
+			const hash = await sha256Hex(clean);
+			if (hash) {
+				const doc = await db.collection("emailIndex").doc(hash).get();
+				if (doc.exists && doc.data().uid) return doc.data().uid;
+			}
+		} catch (e) {
+			console.log("Email lookup failed:", e && e.message);
+		}
+
+		// 2. Old search over profiles. Works only until the tightened rules are published
+		//    (profiles become private); kept so invites keep working during the switch.
+		try {
+			const userQuery = await db.collection("users").where("email", "==", clean).limit(1).get();
+			if (!userQuery.empty) return userQuery.docs[0].id;
+		} catch (e) {
+			// Expected once profiles are private.
+		}
+		return null;
+	},
+
 	sendInvite: async function() {
 		const input = document.getElementById('invite-uid-input').value.trim();
 		
@@ -16919,16 +16960,16 @@ const net = {
 		let targetUID = input;
 
 		if (input.includes('@')) {
-			const userQuery = await db.collection("users")
-				.where("email", "==", input.toLowerCase())
-				.limit(1)
-				.get();
+			targetUID = await this.lookupUIDByEmail(input);
 
-			if (userQuery.empty) {
-				alert("No player found with that email address.");
+			if (!targetUID) {
+				alert("No player found with that email address.\nThey need to have opened the game while signed in with Google.");
 				return;
 			}
-			targetUID = userQuery.docs[0].id;
+			if (targetUID === window.currentUserUID) {
+				alert("That's your own email address.");
+				return;
+			}
 		}
 
 		if (typeof sound !== 'undefined') sound.play('click');
@@ -17627,6 +17668,10 @@ const net = {
 		if (uids.length % 2 !== 0) uids.push('BYE'); 
 		
 		const rounds = {}; 
+		// Unique per run: "Play Again" used to reuse last run's match documents, and with a
+		// changed roster a player could be asked to host a bout whose old document belongs
+		// to someone else (refused by the security rules -> both players wait forever).
+		const runId = Date.now().toString(36);
 		const numRounds = uids.length - 1;
 		const numMatchesPerRound = uids.length / 2;
 
@@ -17637,7 +17682,7 @@ const net = {
 					p1: uids[j],
 					p2: uids[uids.length - 1 - j],
 					winner: null,
-					matchId: `basho_${this.activeBashoId}_R${i}_M${j}`
+					matchId: `basho_${this.activeBashoId}_${runId}_R${i}_M${j}`
 				});
 			}
 			rounds[i] = roundPairings; 
