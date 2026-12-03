@@ -12,7 +12,7 @@
     --font-main: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     --font-title: 'Cinzel', serif;
     --font-ui: 'Quicksand', sans-serif;
-    --font-*****: 'Noto Serif JP', serif;
+    --font-kanji: 'Noto Serif JP', serif;
 	
 	--pastel-green: #a8e6cf;
     --pastel-red: #ffb7b2;
@@ -3724,7 +3724,7 @@ body.game-over-active #controls {
     position: absolute;
     top: 45%; left: 50%;
     transform: translate(-50%, -50%);
-    font-family: var(--font-*****);
+    font-family: var(--font-kanji);
     font-size: 30vh;
     color: var(--ink-color);
     opacity: 0.05;
@@ -6164,7 +6164,7 @@ body.hit-stop * {
 
 /* KANJI: The "Branded" Ink Stamp */
 .rank-kanji {
-    font-family: var(--font-*****);
+    font-family: var(--font-kanji);
     font-size: 3.5rem;
     line-height: 1;
     color: rgba(44, 44, 44, 0.15); /* Faded stamp look */
@@ -6898,7 +6898,7 @@ body.fast-mode .gyoji-wrapper.gyoji-exit { animation-duration: 0.15s !important;
 
 /* --- SUMI-E INK KANJI --- */
 .promo-kanji {
-    font-family: var(--font-*****, 'Noto Serif JP', serif);
+    font-family: var(--font-kanji, 'Noto Serif JP', serif);
     font-size: 2.8rem;
     font-weight: 900;
     line-height: 1;

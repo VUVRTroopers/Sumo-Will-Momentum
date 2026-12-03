@@ -1,5 +1,6 @@
-// 1. Import brain.js into the worker context
-importScripts('https://unpkg.com/brain.js');
+// 1. Import brain.js into the worker context. Pinned to the build the game was
+//    trained and tested with, so a new release can never change the CPU's brain.
+importScripts('https://unpkg.com/brain.js@2.0.0-beta.24/dist/browser.js');
 
 let cpuBrain = null;
 

@@ -60,6 +60,17 @@ if (gameBoard) {
     });
 }
 
+/* --- DEVELOPER LOGGING --- */
+// Debug mode is off for players. Turn it on from the browser console with
+// localStorage.setItem('sumo_debug', '1') and reload; remove the key to turn it off.
+function isDebugMode() {
+    try { return localStorage.getItem('sumo_debug') === '1'; } catch (e) { return false; }
+}
+// Use for per-turn and diagnostic logging that players should not see.
+function debugLog(...args) {
+    if (isDebugMode()) console.log(...args);
+}
+
 const BootManager = {
     // Boot steps that report in before the title screen: 4 Firebase, 3 VFX
     // (shaders, buffers, effects), tips, music, backgrounds, game.init. Keep in
@@ -138,7 +149,7 @@ const sound = {
     init: function() {
         if (!this.ctx) {
             this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-			this.ctx.resume().then(() => { console.log("Audio Ready"); });
+			this.ctx.resume().then(() => { debugLog("Audio Ready"); });
             
             // Master Gain for overall volume
             this.masterGain = this.ctx.createGain();
@@ -1046,7 +1057,7 @@ class StemMusicEngine {
         this.filter.connect(this.bassBoost);
         this.bassBoost.connect(this.ctx.destination);
         
-        console.log("[Music] Heavyweight Audio Chain Locked.");
+        debugLog("[Music] Heavyweight Audio Chain Locked.");
     }
 
     applyImpactMuffle(intensity = 1, duration = 1500, includeSlowMo = true) {
@@ -1262,7 +1273,7 @@ class StemMusicEngine {
 			if (progress < 1) {
 				requestAnimationFrame(ramp);
 			} else {
-				console.log("[Music] Drums fully peaked due to match intensity.");
+				debugLog("[Music] Drums fully peaked due to match intensity.");
 			}
 		};
 
@@ -1315,7 +1326,7 @@ class StemMusicEngine {
         // We iterate through playing stems and shift their pitch/speed
         Object.values(this.stems).forEach(stem => {
             if (stem.playing()) {
-                // Howler handles the pitch-corrected speed change natively
+                // Howler changes speed and pitch together (a deliberate "slow-mo" drop)
                 stem.rate(rate); 
             }
         });
@@ -1328,6 +1339,7 @@ class StemMusicEngine {
 	
 	setPracticeMode(active) {
         if (!this.isEnabled) return;
+        this.practiceActive = active; // read by the delayed drum stop below
 
         const duration = 2000; // 2 second cross-fade
         const practiceDrumVol = 0.08; // Boosted for that "Pure Thud" feel
@@ -1336,7 +1348,7 @@ class StemMusicEngine {
         const drm = this.isLooping ? this.stems.drums_loop : this.stems.drums_start;
 
         if (active) {
-            console.log("[Music] Entering Practice: Ambience -> Drums Crossfade");
+            debugLog("[Music] Entering Practice: Ambience -> Drums Crossfade");
             
             // 1. Ensure drums are playing and synced to the ambience
             if (!drm.playing()) drm.play();
@@ -1346,7 +1358,7 @@ class StemMusicEngine {
             amb.fade(amb.volume(), 0, duration);
             drm.fade(drm.volume(), practiceDrumVol, duration);
         } else {
-            console.log("[Music] Exiting Practice: Drums -> Ambience Restore");
+            debugLog("[Music] Exiting Practice: Drums -> Ambience Restore");
             
             // 3. Cross-fade back: Ambience Up, Drums Down
             amb.fade(amb.volume(), this.volAmbient, duration);
@@ -1359,6 +1371,26 @@ class StemMusicEngine {
         }
     }
 };
+
+/* --- CARD ART HELPER --- */
+// Card art is inserted many times on one page (hand, deck builder, loot). SVG ids are
+// global to the document, so url(#goldTrim) or <use href="#tsuppari-palm"> resolve to
+// whichever copy came first, and draw nothing if that copy is hidden. Give each inserted
+// copy its own ids.
+let svgIdSerial = 0;
+function uniqueSvgIds(svg) {
+    if (!svg) return '';
+    const ids = [...svg.matchAll(/\sid="([\w-]+)"/g)].map(m => m[1]);
+    if (!ids.length) return svg;
+    const suffix = '_' + (++svgIdSerial);
+    let out = svg;
+    ids.forEach(id => {
+        out = out.split(`id="${id}"`).join(`id="${id}${suffix}"`)
+                 .split(`#${id})`).join(`#${id}${suffix})`)
+                 .split(`#${id}"`).join(`#${id}${suffix}"`);
+    });
+    return out;
+}
 
 /* --- SAFE TEXT HELPERS --- */
 // Player names, tournament names and other values that come from other players (via Firestore)
@@ -2545,9 +2577,8 @@ const BackgroundManager = {
 			this.bgState.mist = [];
 			this.bgState.clouds = [];
             this.bgState.dynamicCityLights = [];
-			// Roll for the Easter Egg (1 in 20 chance)
+			// Roll for the Easter Egg (1 in 10 chance)
 			this.bgState.showEasterEgg = Math.random() < 0.1;
-			console.log(this.bgState.showEasterEgg);
 		}
 
 		// 4. (Optional) If you still rely on initSceneState for base logic, call it here:
@@ -4453,7 +4484,6 @@ const game = {
 	},
     
     sessionStats: { s_b: 0, s_a: 0, s_d: 0, t_b: 0, t_a: 0, t_d: 0 },
-    statMode: 'success', 
     subtitleIndex: 0,
     subtitleInterval: null,
     subtitles: ["WILL & MOMENTUM","意志と勢い","LEARNING THROUGH LOSS","喪失を通じて学ぶ","HAKKEYOI!","はっけよい","NOKOTTA!","残った","MATTA-NASHI!","まったなし"],
@@ -5361,7 +5391,7 @@ const game = {
 	},
 	
 	loadAI: function(diff) {
-        console.log(`Instructing Worker to fetch Brain for difficulty: ${diff}`);
+        debugLog(`Instructing Worker to fetch Brain for difficulty: ${diff}`);
         this.isAiReady = false; 
         this.aiWorker.postMessage({ type: 'LOAD', diff: diff });
     },
@@ -5409,6 +5439,13 @@ const game = {
 	},
 
 	// Every move a player can pick, in the order the controls show them.
+	// The CPU's rank as a division index, 0 (Jonokuchi) to 5 (Makuuchi). cpuDiff can be
+	// 'tutorial' or come from a tournament's settings; anything that isn't a rank counts as 0.
+	cpuTier: function() {
+		const d = Number(this.cpuDiff);
+		return Number.isFinite(d) ? Math.max(0, Math.min(5, Math.floor(d))) : 0;
+	},
+
 	getMoveSet: function(pNum) {
 		return ['build', ...this.getAttackLoadout(pNum), 'h_block', 'l_block'];
 	},
@@ -5599,14 +5636,15 @@ const game = {
 		if (!this.career.stats.hoshoHistory) {
 			this.career.stats.hoshoHistory = [];
 		}
-		if (this.career.stats.hoshoHistory.length === 0) {
-			this.career.stats.hoshoHistory.push(this.career.hosho_kin || 1000);
-		}
 
 		// Guarantee Wallet Exists
 		if (this.career.hosho_kin === undefined || isNaN(this.career.hosho_kin)) {
             this.career.hosho_kin = this.stats.hosho_kin || 0;
         }
+		// The graph starts from what the player actually has (new careers start at 0¥)
+		if (this.career.stats.hoshoHistory.length === 0) {
+			this.career.stats.hoshoHistory.push(this.career.hosho_kin);
+		}
 
 		// 5. Load other bits (Achievements, Cosmetics, etc.)
 		const achSaved = localStorage.getItem('sumo_achievements');
@@ -5858,6 +5896,7 @@ const game = {
 		if (myHosho - penalty < myFloor) penalty = Math.max(0, myHosho - myFloor);
 
 		this.career.hosho_kin = myHosho - penalty;
+		if (penalty > 0 && Array.isArray(this.career.stats.hoshoHistory)) this.career.stats.hoshoHistory.push(this.career.hosho_kin);
 		this.career.stats.loss_streak = (this.career.stats.loss_streak || 0) + 1;
 		this.career.stats.winless_streak = (this.career.stats.winless_streak || 0) + 1;
 		this.onlineStreak = 0;
@@ -6440,7 +6479,7 @@ const game = {
 			</div> <div style="flex: 0 0 auto; text-align: center; padding: 15px; background: rgba(0,0,0,0.02); border-top: 1px solid rgba(0,0,0,0.05);">
 				<button class="menu-btn" onclick="game.backToTitle()" 
 					style="padding: 12px 40px; border: 2px solid var(--ink-color); background: var(--accent-red); color: #fff; font-family: var(--font-title); font-size: 1rem; cursor: pointer; border-radius: 4px; box-shadow: 0 4px 10px rgba(0,0,0,0.2);">
-					RETURN TO STABLE
+					RETURN TO MENU
 				</button>
 			</div>
 		`;
@@ -6463,7 +6502,7 @@ const game = {
 		
 		let history = this.career.stats?.hoshoHistory;
 		if (!history || history.length === 0) {
-			history = [this.career.hosho_kin || 1000];
+			history = [this.career.hosho_kin || 0];
 		}
 
 		// Cap the visual rendering to the most recent 50 matches for aesthetic clarity
@@ -7025,7 +7064,7 @@ const game = {
         playerObj.move = null;
         playerObj.streak = 0;
         
-        console.log("🛠️ BUILD APPLIED | Player:", playerObj === this.p1 ? "P1" : "P2", "| Momentum:", mom, "| Will (HP):", hp);
+        debugLog("🛠️ BUILD APPLIED | Player:", playerObj === this.p1 ? "P1" : "P2", "| Momentum:", mom, "| Will (HP):", hp);
     },
 
     updateHUD: function() {
@@ -7165,7 +7204,7 @@ const game = {
         } else {
             this.cpuLoadout = this.generateCPULoadout(diff);
             // Optional: Log it for debugging
-            console.log("CPU Loadout:", this.cpuLoadout); 
+            debugLog("CPU Loadout:", this.cpuLoadout); 
         }
         // ---------------------------------
 
@@ -7304,7 +7343,7 @@ const game = {
 
             this.applyBuild(this.p2, cpuMom);
             
-            const diffName = this.DIVISIONS[this.cpuDiff].name;
+            const diffName = this.DIVISIONS[this.cpuTier()].name;
             this.initMatch(diffName.toUpperCase());
         }
         else if (this.mode === 'online') {
@@ -8040,7 +8079,6 @@ const game = {
 
 		// 4. Apply
 		rikishi.classList.add('idle-override', chosenAnim);
-		console.log(chosenAnim);
 
 		// 5. Cleanup
 		setTimeout(() => {
@@ -8055,7 +8093,7 @@ const game = {
 
 		// --- NEW: EXECUTE SHIKIRI-NAOSHI (THE DOOMSDAY TRIGGER) ---
 		if (activePlayer.pendingShikiriPenalty > 0) {
-			console.log(`[Shikiri-naoshi] Player ${playerNum}'s hand was blown away at the start of their turn!`);
+			debugLog(`[Shikiri-naoshi] Player ${playerNum}'s hand was blown away at the start of their turn!`);
 			const handSize = activePlayer.hand ? activePlayer.hand.length : 0;
 			
 			if (handSize > 0) {
@@ -8092,7 +8130,7 @@ const game = {
 			this.renderControls(mySide);
 
 			if (net.queuedMove) {
-				console.log("Animation finished! Applying queued opponent move.");
+				debugLog("Animation finished! Applying queued opponent move.");
 				const opp = net.side === 'host' ? this.p2 : this.p1;
 				opp.networkHandTypes = net.queuedHandTypes;
 				net.applyOpponentMove(net.queuedMove, net.queuedHandSize);
@@ -8507,7 +8545,7 @@ const game = {
 
 		// --- CLIENT-SIDE VALIDATION ---
 		if (move.cost > p.mom) {
-			console.log("Cannot afford this move!");
+			debugLog("Cannot afford this move!");
 			if (selectedBtn) {
 				selectedBtn.classList.add('shake-active');
 				setTimeout(() => selectedBtn.classList.remove('shake-active'), 300);
@@ -8718,7 +8756,7 @@ const game = {
 			});
 
 			if (playerNum === 2 && this.mode === 'cpu') {
-				const tier = this.cpuDiff !== undefined ? Math.max(0, Math.min(5, this.cpuDiff)) : 0;
+				const tier = this.cpuTier();
 				
 				// Reusing your Loot Probabilities
 				const lootTables = [
@@ -8803,7 +8841,7 @@ const game = {
 			// RESHUFFLE LOGIC
 			if (p.drawPile.length === 0) {
 				if (p.discardPile.length === 0) {
-					console.log(`P${playerNum} has no cards left in deck OR discard!`);
+					debugLog(`P${playerNum} has no cards left in deck OR discard!`);
 					break; 
 				}
 				p.drawPile = [...p.discardPile];
@@ -9092,7 +9130,7 @@ const game = {
 				
 				let realIcons = '';
 				if (data.svg) {
-					realIcons = data.svg;
+					realIcons = uniqueSvgIds(data.svg);
 				} else if (data.iconKey) {
 					realIcons = `<div class="card-icon-slot">${typeof MOVE_ICONS !== 'undefined' && MOVE_ICONS[data.iconKey] ? MOVE_ICONS[data.iconKey] : '?'}</div>`;
 				} else if (data.isDynamicIcon && typeof MOVE_ICONS !== 'undefined') {
@@ -9418,7 +9456,7 @@ const game = {
 					}
 				}
 			} else if (data.svg) {
-				cardIconsHTML = data.svg;
+				cardIconsHTML = uniqueSvgIds(data.svg);
 			} else if (data.iconKey) {
 				cardIconsHTML = `<div class="card-icon-slot">${MOVE_ICONS[data.iconKey] || '?'}</div>`;
 			}
@@ -9618,7 +9656,7 @@ const game = {
 		let themeClass = data.theme || 'theme-build';
 		let layoutClass = data.layout || 'icon-layout-1';
 		let typeText = data.shortName || cardKey.replace('_', ' ').toUpperCase();
-		let cardIconsHTML = data.svg || '';
+		let cardIconsHTML = uniqueSvgIds(data.svg);
 
 		// --- THE FIX 1: Extract descText early so we can evaluate its type ---
 		let descText = data.desc || data.description || data.effect || data.text || "";
@@ -9787,7 +9825,7 @@ const game = {
 				icon.className = 'debuff-badge debuff-enter';
 				icon.style.animationDelay = `${(i - validIcons.length) * 0.15}s`;
 				icon.dataset.type = badgeData.type; 
-				icon.innerHTML = cardData.svg;
+				icon.innerHTML = uniqueSvgIds(cardData.svg);
 				isNew = true;
 			}
 			
@@ -10097,7 +10135,7 @@ const game = {
 					}
 				}
 			} else if (data.svg) {
-				cardIconsHTML = data.svg;
+				cardIconsHTML = uniqueSvgIds(data.svg);
 			} else if (data.iconKey) {
 				cardIconsHTML = `<div class="card-icon-slot">${MOVE_ICONS[data.iconKey] || '?'}</div>`;
 			}
@@ -11585,7 +11623,7 @@ const game = {
 				if (this.music) this.music.setConcentrationMode(true, 0.6);
 				
 				this.pendingQTEParams = { d1, d2, p1Perfect, p2Perfect, p1Atk, p2Atk, m1, m2, p1MoveKey, p2MoveKey, log };
-				console.log("Waiting for opponent to finish their balance check...");
+				debugLog("Waiting for opponent to finish their balance check...");
 
 				// RACE FIX: The opponent may have finished their balance check before this
 				// client got here (slower animations / device). Their result was parked in
@@ -11856,7 +11894,7 @@ const game = {
             
             // --- NEW: Sync Gold Hits to Network ---
             if (this.mode === 'online') {
-                net.sendQTEResult(passed, goldHits); // Assumes you update your net script to accept the 2nd arg
+                net.sendQTEResult(passed, goldHits); // goldHits = Hassotobi bonus Will for the opponent's screen
             }
             
             const targetEl = playerNum === 1 ? document.getElementById('p1-rikishi') : document.getElementById('p2-rikishi');
@@ -12297,7 +12335,7 @@ const game = {
         
         if (passed) {
             if (goldHits > 0) {
-                log += `<br><span style="color:#ffd700; text-shadow: 0 0 5px rgba(255,215,0,0.5);">OPPONENT OZEKI'S RESOLVE! (+${goldHits} BONUS HP)</span>`;
+                log += `<br><span style="color:#ffd700; text-shadow: 0 0 5px rgba(255,215,0,0.5);">OPPONENT HASSOTOBI! (+${goldHits} BONUS HP)</span>`;
             } else {
                 log += `<br><span style="color:var(--gold)">OPPONENT PASSED BALANCE CHECK!</span>`;
             }
@@ -14158,12 +14196,14 @@ const game = {
 			let oppHosho = net.opponentHosho || 0;
 			tier = Math.floor(oppHosho / 500);
 		} else {
-			tier = this.cpuDiff !== undefined ? this.cpuDiff : 0;
+			tier = this.cpuTier();
 		}
 		tier = Math.max(0, Math.min(5, tier));
 
 		// --- NEW: RANK-SPECIFIC "BOSS DROP" CALCULATIONS ---
-		const oppName = this.currentOpponentName || "";
+		// Boss cards only come from the named campaign opponents (the name could be
+		// left over from an earlier campaign bout when the win is online).
+		const oppName = this.mode === 'cpu' ? (this.currentOpponentName || "") : "";
 		const isYokozuna = oppName.includes('Yokozuna');
 		const isOzeki = oppName.includes('Ozeki');
 		const isSekiwake = oppName.includes('Sekiwake');
@@ -14410,7 +14450,7 @@ const game = {
 						}
 					}
 				} else if (cardData.svg) {
-					cardIconsHTML = cardData.svg;
+					cardIconsHTML = uniqueSvgIds(cardData.svg);
 				} else if (cardData.iconKey) {
 					cardIconsHTML = `<div class="card-icon-slot">${MOVE_ICONS[cardData.iconKey] || '?'}</div>`;
 				}
@@ -14655,6 +14695,9 @@ const game = {
 		}
 		if (this.crowdTimer) clearTimeout(this.crowdTimer);
 		this.mode = 'menu';
+		// The next bout sets its own opponent (campaign, tournament CPU or online)
+		this.currentOpponentName = null;
+		this.currentOpponentRank = false;
 		this.hideOverlays();
 		document.getElementById('title-screen').classList.remove('hidden');
 		if (heyaBtn) heyaBtn.classList.remove('hidden');
@@ -15109,7 +15152,7 @@ const game = {
 		const p1 = this.p1;
 		const p2 = this.p2;
 
-		const diff = this.cpuDiff !== undefined ? Math.max(0, Math.min(5, this.cpuDiff)) : 0;
+		const diff = this.cpuTier();
 		const optimalChance = [0.30, 0.45, 0.60, 0.75, 0.85, 0.95][diff];
 
 		let loopCount = 0;
@@ -15213,7 +15256,7 @@ const game = {
 					discardTarget = bestTarget; // Perfect Execution
 				} else {
 					// BLUNDER: The CPU misses the smart play!
-					console.log(`[CPU Strategy] Tier ${diff} AI missed the optimal play!`);
+					debugLog(`[CPU Strategy] Tier ${diff} AI missed the optimal play!`);
 					if (Math.random() < 0.5) {
 						discardTarget = safeBlunderPool[Math.floor(Math.random() * safeBlunderPool.length)];
 					} else {
@@ -15223,7 +15266,7 @@ const game = {
 			} else {
 				// CHAOS: Low-level CPUs might just click things out of boredom
 				if (Math.random() < (1.0 - optimalChance) && Math.random() < 0.20) {
-					console.log(`[CPU Strategy] Tier ${diff} AI made a chaotic discard!`);
+					debugLog(`[CPU Strategy] Tier ${diff} AI made a chaotic discard!`);
 					discardTarget = safeBlunderPool[Math.floor(Math.random() * safeBlunderPool.length)];
 				}
 			}
@@ -15308,7 +15351,7 @@ const game = {
 						lowWeight *= (this.p1.lowUsed || 0) + 1;
 						const highChance = highWeight / (highWeight + lowWeight);
 						finalMoveId = Math.random() < highChance ? 'h_block' : 'l_block';
-						console.log(`[AI Block Read] Rank: ${rankName} | Read the threat: ${Math.round(highChance * 100)}% high.`);
+						debugLog(`[AI Block Read] Rank: ${rankName} | Read the threat: ${Math.round(highChance * 100)}% high.`);
 					}
 				}
 				else if (finalMoveObj && finalMoveObj.type.includes('atk')) {
@@ -15326,7 +15369,7 @@ const game = {
 					});
 
 					if (bestAttackId !== finalMoveId) {
-						console.log(`[AI Attack Read] Rank: ${rankName} | Committed to ${bestAttackId}.`);
+						debugLog(`[AI Attack Read] Rank: ${rankName} | Committed to ${bestAttackId}.`);
 					}
 					finalMoveId = bestAttackId;
 				}
@@ -15456,17 +15499,18 @@ const game = {
         this.backToTitle();
     },
 
-	backToTitle: () => {
-		game.hideOverlays();
-		BackgroundManager.hide(); // <-- NEW: Hide background on title
+	// Return to the title screen from any menu, or after an online match ends.
+	// (The background stays up, as it does in exitToMenu.)
+	backToTitle: function() {
+		this.hideOverlays();
 		document.getElementById('title-screen').classList.remove('hidden');
 		
 		const board = document.getElementById('game-board');
-		board.classList.remove('cinematic-fatal', 'screen-tear');
+		if (board) board.classList.remove('cinematic-fatal', 'screen-tear');
 		document.body.classList.remove('hit-stop', 'game-over-active');
 		
-		game.mode = 'menu'; // Safety for sudden exit from match.
-		game.resetAvatars(true);
+		this.mode = 'menu'; // Safety for sudden exit from match.
+		this.resetAvatars(true);
 		
 		const heyaBtn = document.getElementById('global-heya-btn');
 		if (heyaBtn) {
@@ -15638,7 +15682,7 @@ const game = {
             myPlayerNum = 2;
         }
 
-        console.log("Time's up! Forcing stall move.");
+        debugLog("Time's up! Forcing stall move.");
 
         // Pass it exactly as if the player clicked a UI button.
         // NOTE: Change 'this.processPlayerMove' to whatever your actual move submission function is called!
@@ -16315,7 +16359,7 @@ const game = {
 		
 		const content = document.createElement('div');
 		content.className = 'tech-overlay-content';
-		content.innerHTML = `<h3>Select Kamarite</h3><p style="margin-bottom:15px; font-size:0.9rem; color:#666;">Choose a kamarite to equip:</p>`;
+		content.innerHTML = `<h3>Select Kimarite</h3><p style="margin-bottom:15px; font-size:0.9rem; color:#666;">Choose a kimarite to equip:</p>`;
 		
 		const grid = document.createElement('div');
 		grid.className = 'tech-pool-grid';
@@ -16816,7 +16860,7 @@ const net = {
 						this.oppQTEProcessedTurn = -1; 
 						this.queuedMove = null;
 						
-						console.log("Opponent successfully scrubbed. Match 2 unlocked.");
+						debugLog("Opponent successfully scrubbed. Match 2 unlocked.");
 
 						document.body.classList.remove('game-over-active');
 						document.getElementById('post-match-overlay').classList.add('hidden');
@@ -16858,7 +16902,7 @@ const net = {
 						this.queuedHandSize = explicitHandSize; 
 						// --- NEW: Save the types to the queue ---
 						this.queuedHandTypes = oppData.handTypes; 
-						console.log("Opponent is fast! Queuing move for next round.");
+						debugLog("Opponent is fast! Queuing move for next round.");
 					} else {
 						// --- NEW: Save the secret Ghost Hand for the combat engine ---
 						opponent.networkHandTypes = oppData.handTypes; 
@@ -17860,7 +17904,7 @@ const net = {
 			let rosterHTML = "";
 
 			console.group("🌸 BASHO LOBBY RENDER START");
-			console.log("Global COSMETICS defined:", typeof window.COSMETICS !== 'undefined');
+			debugLog("Global COSMETICS defined:", typeof window.COSMETICS !== 'undefined');
 
 			playersList.forEach(uid => {
 				const p = data.players[uid];
@@ -17994,13 +18038,13 @@ const net = {
 		if (!this.activeBashoId) return;
 
 		const tourneyRef = db.collection("tournaments").doc(this.activeBashoId);
-		console.log(`[BASHO DEBUG] 🚀 reportBashoResult Fired! Winner: ${winnerUID} | Target: ${targetMatchId || 'My Match'}`);
+		debugLog(`[BASHO DEBUG] 🚀 reportBashoResult Fired! Winner: ${winnerUID} | Target: ${targetMatchId || 'My Match'}`);
 
 		try {
 			await db.runTransaction(async (transaction) => {
 				const doc = await transaction.get(tourneyRef);
 				if (!doc.exists) {
-					console.log("[BASHO DEBUG] ❌ Tournament document disappeared!");
+					debugLog("[BASHO DEBUG] ❌ Tournament document disappeared!");
 					return;
 				}
 				
@@ -18010,7 +18054,7 @@ const net = {
 				const schedule = JSON.parse(JSON.stringify(data.schedule || {})); 
 				const roundData = schedule[roundIdx];
 				if (!Array.isArray(roundData)) {
-					console.log("[BASHO DEBUG] ❌ No schedule for the current round.");
+					debugLog("[BASHO DEBUG] ❌ No schedule for the current round.");
 					return;
 				}
 
@@ -18022,17 +18066,17 @@ const net = {
 				}
 
 				if (pairIdx === -1) {
-					console.log(`[BASHO DEBUG] ❌ Match not found for user ${window.currentUserUID} or match ID ${targetMatchId}`);
+					debugLog(`[BASHO DEBUG] ❌ Match not found for user ${window.currentUserUID} or match ID ${targetMatchId}`);
 					return; 
 				}
 				
 				if (roundData[pairIdx].winner !== null) {
-					console.log(`[BASHO DEBUG] 🛑 Match already has a winner recorded: ${roundData[pairIdx].winner}. Skipping.`);
+					debugLog(`[BASHO DEBUG] 🛑 Match already has a winner recorded: ${roundData[pairIdx].winner}. Skipping.`);
 					return; 
 				}
 
 				roundData[pairIdx].winner = winnerUID;
-				console.log(`[BASHO DEBUG] ✅ Recorded win for ${winnerUID} in match ${roundData[pairIdx].matchId}`);
+				debugLog(`[BASHO DEBUG] ✅ Recorded win for ${winnerUID} in match ${roundData[pairIdx].matchId}`);
 
 				const updatePayload = { schedule: schedule };
 
@@ -18052,20 +18096,20 @@ const net = {
 				}
 
 				const roundComplete = roundData.every(p => p.winner !== null);
-				console.log(`[BASHO DEBUG] 🔍 Round Complete Check:`, roundData.map(p => `${p.p1} v ${p.p2} -> ${p.winner}`));
+				debugLog(`[BASHO DEBUG] 🔍 Round Complete Check:`, roundData.map(p => `${p.p1} v ${p.p2} -> ${p.winner}`));
 				
 				if (roundComplete) {
 					const totalRounds = Object.keys(schedule).length; 
-					console.log(`[BASHO DEBUG] 🏁 All matches scored! Current Round: ${roundIdx + 1}/${totalRounds}`);
+					debugLog(`[BASHO DEBUG] 🏁 All matches scored! Current Round: ${roundIdx + 1}/${totalRounds}`);
 					
 					if (roundIdx + 1 >= totalRounds) {
-						console.log(`[BASHO DEBUG] 🏆 TOURNAMENT FINISHED! Pushing status update.`);
+						debugLog(`[BASHO DEBUG] 🏆 TOURNAMENT FINISHED! Pushing status update.`);
 						
 						// (Lord of the Ring goes to the champion, from the final standings
 						// in showBashoResults, not to whoever reports the last bout.)
 						updatePayload.status = 'finished'; 
 					} else {
-						console.log(`[BASHO DEBUG] ➡️ Advancing to Round ${roundIdx + 1}`);
+						debugLog(`[BASHO DEBUG] ➡️ Advancing to Round ${roundIdx + 1}`);
 						updatePayload.currentRound = roundIdx + 1; 
 					}
 				}
@@ -18143,7 +18187,7 @@ const net = {
 					const p1Data = data.players[match.p1];
 					const p2Data = data.players[match.p2];
 					
-					console.log(`[BASHO DEBUG] 🤖 Host Auto-Scoring CPU Match: ${match.matchId}`);
+					debugLog(`[BASHO DEBUG] 🤖 Host Auto-Scoring CPU Match: ${match.matchId}`);
 					
 					const p1Weight = 50 + ((p1Data.wins || 0) * 10);
 					const p2Weight = 50 + ((p2Data.wins || 0) * 10);
@@ -18173,7 +18217,7 @@ const net = {
 				winner = stayer === 'BYE' ? 'draw' : stayer;
 			}
 			this.bashoBackstopSent[match.matchId] = true;
-			console.log(`[BASHO DEBUG] 🚪 Settling ${match.matchId} (player left) -> ${winner}`);
+			debugLog(`[BASHO DEBUG] 🚪 Settling ${match.matchId} (player left) -> ${winner}`);
 			this.reportBashoResult(winner, match.matchId).then(ok => {
 				if (!ok && this.bashoBackstopSent) delete this.bashoBackstopSent[match.matchId];
 			});
@@ -18473,68 +18517,6 @@ const net = {
 
 		this.reset(); 
 	}
-};
-
-const matchmaking = {
-    findMatch: async function() {
-        const queueRef = db.collection("matchmaking");
-        
-        // 1. Look for someone already waiting
-        const snapshot = await queueRef.orderBy("createdAt", "asc").limit(1).get();
-
-        if (!snapshot.empty) {
-            // MATCH FOUND! 
-            const lobby = snapshot.docs[0];
-            const lobbyData = lobby.data();
-            
-            // Safety: Ensure we don't match with ourselves
-            if (lobbyData.hostUID === currentUserUID) return;
-
-            // Join the lobby
-            await this.joinLobby(lobby.id, lobbyData);
-        } else {
-            // NO MATCH: Create a new lobby and wait
-            await this.createLobby();
-        }
-    },
-
-    createLobby: async function() {
-        const lobbyId = `lobby_${currentUserUID}`;
-        await db.collection("matchmaking").doc(lobbyId).set({
-            hostUID: currentUserUID,
-            hostName: game.getLocalName(),
-            hostCosmetics: game.playerCosmetics,
-            hostLoadout: game.playerLoadout,
-            createdAt: Date.now(),
-            status: "waiting"
-        });
-
-        // Start listening for someone to join
-        this.listenForChallenger(lobbyId);
-    },
-
-    listenForChallenger: function(lobbyId) {
-        const unsubscribe = db.collection("matchmaking").doc(lobbyId)
-            .onSnapshot((doc) => {
-                if (doc.exists && doc.data().status === "matched") {
-                    unsubscribe();
-                    this.startOnlineMatch(doc.data(), 'host');
-                }
-            });
-    }
-};
-
-const originalBack = game.backToTitle;
-game.backToTitle = function() {
-    game.hideOverlays();
-    document.getElementById('title-screen').classList.remove('hidden');
-    
-    const heyaBtn = document.getElementById('global-heya-btn');
-    if (heyaBtn) {
-        heyaBtn.classList.remove('hidden');
-        // Let our centralized logic decide if the "NEW" pulsing should stay or go
-        game.updateStableNotification(); 
-    }
 };
 
 /* --- HELPER: Dynamic Control Positioning --- */
@@ -18883,7 +18865,7 @@ game.toggleSeason = function() {
 	// Optional: Reset the background elapsed time so waves/sun always start smoothly
 	this.elapsed = 0; 
 	
-	console.log(`🏟️ Tour changed! Welcome to the ${this.currentLocation.toUpperCase()} Basho.`);
+	debugLog(`🏟️ Tour changed! Welcome to the ${this.currentLocation.toUpperCase()} Basho.`);
 };
 
 window.onload = () => game.init();
@@ -18891,9 +18873,7 @@ window.onload = () => game.init();
 /* --- DEBUG TOOLS --- */
 // Off for players. Turn on in the browser console with:
 //   localStorage.setItem('sumo_debug', '1')
-game.isDebug = function() {
-    try { return localStorage.getItem('sumo_debug') === '1'; } catch (e) { return false; }
-};
+game.isDebug = isDebugMode;
 
 // P on the results screen previews a random promotion ceremony (visual only).
 window.addEventListener('keydown', (e) => {
