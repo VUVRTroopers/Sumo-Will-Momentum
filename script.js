@@ -1,5 +1,12 @@
-// Prevent the browser from ever attempting to scroll the page
+// Keep the page itself from scrolling or zooming, but let scrollable panels
+// (records, deck builder, settings, the battle log) scroll with the wheel.
 window.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) { e.preventDefault(); return; } // Ctrl+wheel and trackpad pinch zoom
+    for (let el = e.target instanceof Element ? e.target : null; el && el !== document.body; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight) return;
+        if (/(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth) return;
+    }
     e.preventDefault();
 }, { passive: false }); // 'passive: false' is required to allow preventDefault()
 // 1. Prevent Pinch-to-Zoom (Multi-touch)
@@ -5049,6 +5056,17 @@ const game = {
 			// 1. Prevent "Machine Gun" firing if key is held
 			if (e.repeat) return; 
 
+			// Typing in a text field (names, passcodes, invites) is never a game command.
+			if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+
+			// Local versus hand-off screen: Enter or Space means READY.
+			const handoff = document.getElementById('turn-overlay');
+			if (handoff && !handoff.classList.contains('hidden') && (e.code === 'Enter' || e.code === 'Space')) {
+				e.preventDefault();
+				this.unlockTurn();
+				return;
+			}
+
 			const key = e.key.toLowerCase();
 			const isSpeedKey = (key === 'f');
 			const isNumberKey = ['1', '2', '3', '4', '5'].includes(key);
@@ -5348,13 +5366,103 @@ const game = {
     },
 	
 	handleAttackByKey: function(index) {
-        const moveKey = this.playerLoadout[index];
-        const p = this.turnPhase === 1 ? this.p1 : this.p2;
-        // Check if player has enough momentum
-        if (MOVES[moveKey] && p.mom >= MOVES[moveKey].cost) {
-            this.submitMove(this.turnPhase, moveKey);
-        }
-    },
+		const moveKey = this.getAttackLoadout(this.turnPhase)[index];
+		const p = this.turnPhase === 1 ? this.p1 : this.p2;
+		// Check if player has enough momentum
+		if (MOVES[moveKey] && p.mom >= MOVES[moveKey].cost) {
+			this.submitMove(this.turnPhase, moveKey);
+		}
+	},
+
+	// =========================================
+	// MOVE & CARD RULES (one source of truth)
+	// =========================================
+	// Every screen that needs "which moves does this player have" or
+	// "which card pays for this move" asks these helpers, so the rules
+	// can't drift apart between the buttons, the hand and the soft-lock check.
+
+	DEFAULT_LOADOUT: ['strike', 'sweep', 'thrust', 'throw'],
+
+	// The player this device controls: the online guest is 2, everyone else is 1.
+	localPlayerNum: function() {
+		return (this.mode === 'online' && typeof net !== 'undefined' && net.side === 'join') ? 2 : 1;
+	},
+
+	// Whose hand is face-up right now. Same as localPlayerNum, except in
+	// local versus, where it follows whose turn it is.
+	handOwnerNum: function() {
+		if (this.mode === 'local') return this.turnPhase === 2 ? 2 : 1;
+		return this.localPlayerNum();
+	},
+
+	// The attack moves a player brought into this bout.
+	getAttackLoadout: function(pNum) {
+		const valid = (l) => (Array.isArray(l) && l.length >= 4) ? l : null;
+		const fallback = this.DEFAULT_LOADOUT.slice();
+		if (this.isTutorial) return fallback;
+		if (this.mode === 'local') return valid(pNum === 2 ? this.p2Loadout : this.playerLoadout) || fallback;
+		if (pNum === this.localPlayerNum()) return valid(this.playerLoadout) || fallback;
+		if (this.mode === 'cpu') return valid(this.cpuLoadout) || fallback;
+		if (this.mode === 'online' && typeof net !== 'undefined') return valid(net.opponentLoadout) || fallback;
+		return fallback;
+	},
+
+	// Every move a player can pick, in the order the controls show them.
+	getMoveSet: function(pNum) {
+		return ['build', ...this.getAttackLoadout(pNum), 'h_block', 'l_block'];
+	},
+
+	// The hand cards that can pay for a move, cheapest first:
+	// the matching common card, then the rare wild, then the epic wild.
+	cardsThatPower: function(moveKey) {
+		const m = MOVES[moveKey];
+		if (!m) return [];
+		if (m.type.includes('atk')) return [m.type.includes('high') ? 'h_attack' : 'l_attack', 'w_attack', 'w_wild'];
+		if (m.type.includes('def')) return [m.type.includes('high') ? 'h_block' : 'l_block', 'w_block', 'w_wild'];
+		if (m.type.includes('util')) return ['build', 'w_wild'];
+		return [];
+	},
+
+	// Index in p.hand of the card this move would spend, or -1.
+	findPayingCard: function(p, moveKey) {
+		if (!p || !p.hand) return -1;
+		for (const type of this.cardsThatPower(moveKey)) {
+			const idx = p.hand.findIndex(c => c.type === type);
+			if (idx !== -1) return idx;
+		}
+		return -1;
+	},
+
+	// Could this player pick this move right now (affordable, not sealed, and paid for)?
+	canPlayMove: function(p, moveKey) {
+		const m = MOVES[moveKey];
+		if (!m || !p || p.mom < m.cost) return false;
+		if (p.disabledMoves && p.disabledMoves.includes(moveKey)) return false;
+		return this.findPayingCard(p, moveKey) !== -1;
+	},
+
+	// Start-of-turn discard budget for a human player. The Waki bonus is
+	// once per turn, and Nekodamashi blocks discards for the turn.
+	beginHumanTurn: function(pNum) {
+		const p = pNum === 1 ? this.p1 : this.p2;
+		p.wakiBonusUsed = false;
+		p.bankedCycles = Math.max(1, p.bankedCycles || 0);
+		if (p.cyclePenalty > 0) {
+			this.freeCyclesRemaining = 0;
+			if (typeof this.renderDebuffs === 'function') this.renderDebuffs(pNum);
+		} else {
+			this.freeCyclesRemaining = p.bankedCycles;
+		}
+	},
+
+	// Local versus: Player 2 pressed READY on the hand-off screen.
+	unlockTurn: function() {
+		const overlay = document.getElementById('turn-overlay');
+		if (overlay) overlay.classList.add('hidden');
+		if (this.mode !== 'local' || this.turnPhase !== 2) return;
+		if (document.querySelector('#controls .card-btn')) return; // already showing
+		this.renderControls(2);
+	},
     
     scheduleHPGleam: function() {
         const nextTime = Math.random() * 4000 + 8000; // 8 to 12 seconds
@@ -7079,7 +7187,7 @@ const game = {
             this.currentOpponentCosmetics = net.bashoCPUData.cosmetics;
             this.currentOpponentName = net.bashoCPUData.name;
             this.p2.hasStickyWall = net.bashoCPUData.hasStickyWall;
-            this.cpuDiff = net.bashoData.rules.cpuDiff || 1; // Tells AI how smart to play
+            this.cpuDiff = net.bashoData.rules.cpuDiff ?? 1; // Tells AI how smart to play
             
             // Generate CPU Momentum based on difficulty
             let maxMom = 2;
@@ -7928,16 +8036,8 @@ const game = {
 			this.turnPhase = mySide; 
 			if (typeof gyoji !== 'undefined' && gyoji.startIdleTimer) gyoji.startIdleTimer();
 			
-			const myP = mySide === 1 ? this.p1 : this.p2;
-			
-			myP.bankedCycles = Math.max(1, myP.bankedCycles || 0);
-
-			if (myP.cyclePenalty > 0) {
-				this.freeCyclesRemaining = 0; 
-				if (typeof this.renderDebuffs === 'function') this.renderDebuffs(mySide);
-			} else {
-				this.freeCyclesRemaining = myP.bankedCycles;
-			}
+			this.beginHumanTurn(mySide);
+			(mySide === 1 ? this.p2 : this.p1).wakiBonusUsed = false; // opponent's mirror starts a new turn too
 
 			this.updateHUD();
 			this.renderControls(mySide);
@@ -7965,6 +8065,7 @@ const game = {
 		if (playerNum === 2 && this.mode === 'cpu') {
 			
 			// --- THE FIX: PERSISTENT BANK & NEKODAMASHI LOCK (CPU) ---
+			this.p2.wakiBonusUsed = false;
 			this.p2.bankedCycles = Math.max(1, this.p2.bankedCycles || 0);
 			let cpuCanDiscard = !(this.p2.cyclePenalty > 0);
 			if (!cpuCanDiscard && typeof this.renderDebuffs === 'function') this.renderDebuffs(2);
@@ -7981,9 +8082,7 @@ const game = {
 				let isStarved = false;
 				if (!cpuCanDiscard || this.p2.bankedCycles <= 0) {
 					// 1. Reconstruct the CPU's full potential move set
-					let attackMoves = ['strike', 'sweep', 'thrust', 'throw']; 
-					if (this.cpuLoadout && this.cpuLoadout.length >= 4) attackMoves = this.cpuLoadout;
-					const fullDeck = ['build', ...attackMoves, 'h_block', 'l_block'];
+					const fullDeck = this.getMoveSet(2);
 
 					// 2. Check if ANY card in hand can power ANY move it can afford
 					const isAnyMovePlayable = fullDeck.some(k => {
@@ -8067,26 +8166,17 @@ const game = {
 			return;
 		}
 
-		// 2. Local PvP Logic
+		// 2. Local PvP: Player 2's turn waits behind the hand-off screen
+		// (READY calls unlockTurn, which shows Player 2's hand and moves).
 		if (playerNum === 2 && this.mode === 'local') {
+			this.beginHumanTurn(2);
 			document.getElementById('turn-msg').innerText = "PLAYER 2 TURN";
 			document.getElementById('turn-overlay').classList.remove('hidden');
 			document.getElementById('controls').innerHTML = '';
-			return; 
-		}		
-		
-		if (playerNum === 1) {
-			this.wakiBonusUsed = false;
-
-			this.p1.bankedCycles = Math.max(1, this.p1.bankedCycles || 0);
-
-			if (this.p1.cyclePenalty > 0) {
-				this.freeCyclesRemaining = 0; 
-				if (typeof this.renderDebuffs === 'function') this.renderDebuffs(1);
-			} else {
-				this.freeCyclesRemaining = this.p1.bankedCycles; 
-			}
+			return;
 		}
+
+		if (playerNum === 1) this.beginHumanTurn(1);
 		
 		// --- RESILIENT SOFT SYNC ---
 		if (this.music && this.music.isEnabled && this.music.isLooping) {
@@ -8125,21 +8215,12 @@ const game = {
 		const p = pNum === 1 ? this.p1 : this.p2;
 		
 		// --- INITIALIZE DECK BEFORE UI EVALUATION ---
-		if (!p.hand || p.hand.length === 0) {
-			if (typeof this.initDeckState === 'function') this.initDeckState(pNum);
-		}
+		this.ensureDeck(pNum);
 
 		const c = document.getElementById('controls');
 		
 		// --- DETERMINE MOVE SET ---
-		let attackMoves = ['strike', 'sweep', 'thrust', 'throw']; 
-		if (this.isTutorial) {
-			attackMoves = ['strike', 'sweep', 'thrust', 'throw'];
-		} else if (this.mode === 'local' && pNum === 2) {
-			if (this.p2Loadout && this.p2Loadout.length >= 4) attackMoves = this.p2Loadout;
-		} else {
-			if (this.playerLoadout && this.playerLoadout.length >= 4) attackMoves = this.playerLoadout;
-		}
+		const attackMoves = this.getAttackLoadout(pNum);
 
 		// --- INJECT HTML FIRST ---
 		const alignEdge = pNum === 1 ? 'flex-start' : 'flex-end';
@@ -8154,7 +8235,7 @@ const game = {
 			</div>
 		`;
 
-		const fullDeck = ['build', ...attackMoves, 'h_block', 'l_block'];
+		const fullDeck = this.getMoveSet(pNum);
 
 		fullDeck.forEach((k, i) => { 
 			if (!MOVES[k]) return;
@@ -8191,27 +8272,10 @@ const game = {
 				btn.innerHTML += `<div style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:3rem; color:rgba(217, 58, 58, 0.8); text-shadow: 0 0 10px rgba(0,0,0,0.5); pointer-events:none; z-index: 5;">❌</div>`;
 			}
 
-			let requiredCard = '';
-			let validCards = [];
-			
-			// --- THE PRIORITY ARRAYS ---
-			// Index 0 is the common card. Index 1 is the Rare wildcard. Index 2 is the Epic wildcard.
-			if (m.type.includes('atk')) {
-				requiredCard = m.type.includes('high') ? 'h_attack' : 'l_attack';
-				validCards = [requiredCard, 'w_attack', 'w_wild'];
-			} else if (m.type.includes('def')) {
-				requiredCard = m.type.includes('high') ? 'h_block' : 'l_block';
-				validCards = [requiredCard, 'w_block', 'w_wild'];
-			} else if (m.type.includes('util')) {
-				requiredCard = 'build';
-				validCards = [requiredCard, 'w_wild']; // Build only has the Epic wildcard
-			}
-
-			if (!this.isTutorial && (this.mode !== 'local' || pNum === 1)) {
-				if (!isSealed && !(p.hand && p.hand.some(card => validCards.includes(card.type)))) {
-					btn.disabled = true;
-					btn.style.opacity = '0.3'; 
-				}
+			// A move needs a card that pays for it (the tutorial scripts its own hands).
+			if (!this.isTutorial && !isSealed && this.findPayingCard(p, k) === -1) {
+				btn.disabled = true;
+				btn.style.opacity = '0.3';
 			}
 			
 			let hoverTimeout = null;
@@ -8238,14 +8302,9 @@ const game = {
 						}
 					}
 
-					if (!this.isTutorial && (this.mode !== 'local' || pNum === 1)) {
+					if (!this.isTutorial) {
 						// --- HIGHLIGHT THE EXACT CARD THAT WILL BE CONSUMED ---
-						let targetIndex = -1;
-						for (let targetType of validCards) {
-							targetIndex = p.hand.findIndex(card => card.type === targetType);
-							if (targetIndex !== -1) break; // Found the highest priority card!
-						}
-						
+						const targetIndex = this.findPayingCard(p, k);
 						if (targetIndex !== -1) {
 							const cardEl = document.getElementById(`activity-card-${targetIndex}`);
 							if (cardEl) cardEl.classList.add('card-sim-hover');
@@ -8280,31 +8339,17 @@ const game = {
 				this.submitMove(pNum, k);
 			});
 
-			btn.addEventListener('mouseenter', handleHoverIn);
-			btn.addEventListener('mouseleave', handleHoverOut);
-			
-			this.attachSmartClick(btn, () => {
-				sound.play('click');
-				if (m.cost > 0) {
-					const track = document.getElementById(`p${pNum}-mom-track`);
-					if (track) track.querySelectorAll('.pulse-ui').forEach(pip => pip.classList.remove('pulse-ui'));
-				}
-				this.submitMove(pNum, k);
-			});
-			
 			const groupContainer = document.getElementById(`cg-${m.type.split('_')[0]}`);
 			if (groupContainer) groupContainer.appendChild(btn);
 		});
 		
+		// Own hand face-up, the opponent's face-down.
 		const spatialPan = pNum === 1 ? -0.6 : 0.6;
-		
-		if (this.mode !== 'local' || pNum === 1) {
-			this.renderActivityCards(pNum, animateMode, spatialPan);
-			const oppNum = pNum === 1 ? 2 : 1;
-			const oppPan = oppNum === 1 ? -0.6 : 0.6; 
-			const oppAnimateMode = animateMode === 'full' ? 'full' : 'none';
-			this.renderActivityCards(oppNum, oppAnimateMode, oppPan, true); 
-		}
+		this.renderActivityCards(pNum, animateMode, spatialPan);
+		const oppNum = pNum === 1 ? 2 : 1;
+		const oppPan = oppNum === 1 ? -0.6 : 0.6;
+		const oppAnimateMode = animateMode === 'full' ? 'full' : 'none';
+		this.renderActivityCards(oppNum, oppAnimateMode, oppPan, true);
 
 		// --- THE FIX: ON-RAILS TUTORIAL UI LOCKS (Single Clean Block) ---
 		if (this.isTutorial) {
@@ -8359,43 +8404,8 @@ const game = {
 		// 1. If you still have discards, you aren't truly stuck yet!
 		if (this.freeCyclesRemaining > 0) return;
 
-		// 2. Reconstruct the move set for this specific player
-		let attackMoves = ['strike', 'sweep', 'thrust', 'throw']; 
-		if (this.mode === 'local' && pNum === 2) {
-			if (this.p2Loadout && this.p2Loadout.length >= 4) attackMoves = this.p2Loadout;
-		} else {
-			if (this.playerLoadout && this.playerLoadout.length >= 4) attackMoves = this.playerLoadout;
-		}
-		const fullDeck = ['build', ...attackMoves, 'h_block', 'l_block'];
-
-		// 3. Check if ANY card in hand can power ANY move you can afford AND that isn't sealed
-		const isAnyMovePlayable = fullDeck.some(k => {
-			const m = MOVES[k];
-			
-			// --- THE FIX 1: Check if the move is sealed! ---
-			const isSealed = p.disabledMoves && p.disabledMoves.includes(k);
-
-			// If the move doesn't exist, we can't afford it, OR it's sealed, it's unplayable.
-			if (!m || p.mom < m.cost || isSealed) return false;
-
-			// --- THE FIX 2: WILD CARD VALIDATION ---
-			let req = '';
-			let validCards = [];
-			
-			if (m.type.includes('atk')) {
-				req = m.type.includes('high') ? 'h_attack' : 'l_attack';
-				validCards = [req, 'w_attack', 'w_wild'];
-			} else if (m.type.includes('def')) {
-				req = m.type.includes('high') ? 'h_block' : 'l_block';
-				validCards = [req, 'w_block', 'w_wild'];
-			} else if (m.type.includes('util')) {
-				req = 'build';
-				validCards = [req, 'w_wild'];
-			}
-
-			// Does the player have ANY of the valid cards in their hand?
-			return p.hand && p.hand.some(card => validCards.includes(card.type));
-		});
+		// 2. Can any move be afforded, unsealed and paid for by a card in hand?
+		const isAnyMovePlayable = this.getMoveSet(pNum).some(k => this.canPlayMove(p, k));
 
 		// 4. The Panic Sequence
 		if (!isAnyMovePlayable) {
@@ -8432,14 +8442,7 @@ const game = {
 		const move = MOVES[moveKey];
 
 		// --- FIND THE EXACT BUTTON ID ---
-		let loadout = ['strike', 'sweep', 'thrust', 'throw'];
-		if (this.isTutorial) {
-			loadout = ['strike', 'sweep', 'thrust', 'throw'];
-		} else if (this.mode === 'local' && pNum === 2) {
-			if (this.p2Loadout && this.p2Loadout.length >= 4) loadout = this.p2Loadout;
-		} else {
-			if (this.playerLoadout && this.playerLoadout.length >= 4) loadout = this.playerLoadout;
-		}
+		const loadout = this.getAttackLoadout(pNum);
 
 		let btnId = '';
 		if (['build', 'h_block', 'l_block'].includes(moveKey)) {
@@ -8477,29 +8480,10 @@ const game = {
 			});
 		}
 		
-		let cardIndex = -1;
-		
-		// --- ANIMATE HAND EXIT (PRIORITY CONSUMPTION UPDATE) ---
-		let requiredCard = '';
-		let validCards = [];
-		if (move.type.includes('atk')) {
-			requiredCard = move.type.includes('high') ? 'h_attack' : 'l_attack';
-			validCards = [requiredCard, 'w_attack', 'w_wild'];
-		} else if (move.type.includes('def')) {
-			requiredCard = move.type.includes('high') ? 'h_block' : 'l_block';
-			validCards = [requiredCard, 'w_block', 'w_wild'];
-		} else if (move.type.includes('util')) {
-			requiredCard = 'build';
-			validCards = [requiredCard, 'w_wild'];
-		}
+		// --- ANIMATE HAND EXIT (the cheapest card that pays for the move) ---
+		const cardIndex = this.findPayingCard(p, moveKey);
 
 		if (p.hand) {
-			// Find the exact card index to consume based on rarity priority
-			for (let targetType of validCards) {
-				cardIndex = p.hand.findIndex(c => c.type === targetType);
-				if (cardIndex !== -1) break; // Stop looking once we find the cheapest valid card
-			}
-			
 			const spatialPan = pNum === 1 ? -0.6 : 0.6;
 
 			p.hand.forEach((c, idx) => {
@@ -8755,6 +8739,14 @@ const game = {
 		this.isNotChankoDraw = false;
 	},
 
+	// Deal a player's deck the first time their hand is needed this bout.
+	// Never re-deals mid-bout: played and discarded cards reshuffle back in,
+	// so an empty hand only means the deck hasn't been dealt yet.
+	ensureDeck: function(playerNum) {
+		const p = playerNum === 1 ? this.p1 : this.p2;
+		if (!p.hand || !Array.isArray(p.drawPile)) this.initDeckState(playerNum);
+	},
+
 	drawCards: function(playerNum, amount) {
 		const p = playerNum === 1 ? this.p1 : this.p2;
 
@@ -8813,10 +8805,8 @@ const game = {
 		if (event) event.stopPropagation();
 		const spatialPan = playerNum === 1 ? -0.6 : 0.6;
 		
-		// --- THE FIX: ALLOW GUEST TO DISCARD ---
-		// We dynamically determine who the "Local Player" is before blocking!
-		const localPNum = (this.mode === 'online' && typeof net !== 'undefined' && net.side === 'join') ? 2 : 1;
-		if (this.mode !== 'local' && playerNum !== localPNum) return;
+		// Only the hand that is face-up on this screen can discard.
+		if (playerNum !== this.handOwnerNum()) return;
 		
 		if (this.isTutorial) return;
 		
@@ -8888,11 +8878,11 @@ const game = {
 		// ----------------------------------------------
 		
 		// --- THE FIX: WAKI GA KATAI & PERSISTENT BANK TRACKING ---
-		if (p.hand[handIndex].type === 'waki_ga_katai' && !this.wakiBonusUsed) {
+		if (p.hand[handIndex].type === 'waki_ga_katai' && !p.wakiBonusUsed) {
 			// Grant 2 bonus cycles to both the temporary pool and the persistent bank! 
 			this.freeCyclesRemaining += 2; 
 			p.bankedCycles = (p.bankedCycles || 0) + 2; 
-			this.wakiBonusUsed = true; // Lock it out for the rest of the turn
+			p.wakiBonusUsed = true; // Lock it out for the rest of the turn
 		}
 		
 		if (this.mode === 'online' && typeof net !== 'undefined' && net.sendCycle) {
@@ -8985,11 +8975,10 @@ const game = {
 			// --- MULTI-DRAW & OSOJI SWEEP LOGIC (SELF) ---
 			let drawCount = 0;
 			if (discarded.type === 'osoji') {
-				this.isNotChankoDraw = true;
+				// Ōsōji's redraw is a discard effect, so it counts toward Manpuku.
 				drawCount = p.hand.length + 1; 
 				p.discardPile.push(...p.hand);
 				p.hand = [];
-				this.isNotChankoDraw = false;
 			} else if (discarded.type === 'chankonabe') {
 				drawCount = 3;
 			} else {
@@ -9013,9 +9002,10 @@ const game = {
 		
 		if (!p.hand || p.hand.length <= handIndex) return;
 
-		// --- THE FIX: KEEP OPPONENT BANK SYNCED ---
-		if (p.hand[handIndex].type === 'waki_ga_katai') {
+		// --- KEEP OPPONENT BANK SYNCED (same once-per-turn Waki rule as cycleCard) ---
+		if (p.hand[handIndex].type === 'waki_ga_katai' && !p.wakiBonusUsed) {
 			p.bankedCycles = (p.bankedCycles || 0) + 2;
+			p.wakiBonusUsed = true;
 		}
 		p.bankedCycles = Math.max(0, (p.bankedCycles || 0) - 1);
 		// ------------------------------------------
@@ -9162,13 +9152,7 @@ const game = {
 		const p = playerNum === 1 ? this.p1 : this.p2;
 		
 		// --- THE MISSING WIRE: AUTO-INITIALIZE CPU DECK ---
-		if (!p.hand || p.hand.length === 0) {
-			if (typeof this.initDeckState === 'function') {
-				this.initDeckState(playerNum);
-			} else {
-				return; 
-			}
-		}
+		this.ensureDeck(playerNum);
 
 		// --- NEW: SILENT FIFO TRACKER ---
 		// Automatically stamp every card with a chronological ID the first time it renders
@@ -9182,11 +9166,15 @@ const game = {
 			this._sortListenerAdded = true;
 			
 			const handleSortToggle = (e) => {
-				if ((e.type === 'pointerdown' && e.button === 1) || (e.type === 'keydown' && e.code === 'ShiftLeft')) {
-					
+				if ((e.type === 'pointerdown' && e.button === 1) || (e.type === 'keydown' && e.code === 'ShiftLeft' && !e.repeat)) {
+					// Only while a hand is on screen in a bout (not on menus, overlays or text fields).
+					const handOnScreen = document.querySelector('#activity-card-container .activity-card');
+					const typing = e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]');
+					if (!handOnScreen || typing || document.querySelector('.overlay:not(.hidden)')) return;
+
 					if (e.type === 'pointerdown') e.preventDefault(); 
 					
-					const localPNum = (this.mode === 'online' && typeof net !== 'undefined' && net.side === 'join') ? 2 : 1;
+					const localPNum = this.handOwnerNum();
 					const activeP = localPNum === 1 ? this.p1 : this.p2;
 					
 					// If they are already sorting, or have no hand, ignore the input!
@@ -9298,14 +9286,7 @@ const game = {
 		const swoopRot = isRightSide ? '15deg' : '-15deg';
 
 		// --- 1. DETERMINE PLAYER LOADOUT ---
-		let attackMoves = ['strike', 'sweep', 'thrust', 'throw']; 
-		if (this.isTutorial) {
-			attackMoves = ['strike', 'sweep', 'thrust', 'throw'];
-		} else if (this.mode === 'local' && playerNum === 2) {
-			if (this.p2Loadout && this.p2Loadout.length >= 4) attackMoves = this.p2Loadout;
-		} else {
-			if (this.playerLoadout && this.playerLoadout.length >= 4) attackMoves = this.playerLoadout;
-		}
+		const attackMoves = this.getAttackLoadout(playerNum);
 
 		let highAttacks = [];
 		let lowAttacks = [];
@@ -9421,7 +9402,7 @@ const game = {
 				let cardDesc = data.desc || data.description || '';
 				const cardRarity = data.rarity ? data.rarity.toUpperCase() : 'COMMON';
 				
-				if (card.type === 'waki_ga_katai' && this.wakiBonusUsed) {
+				if (card.type === 'waki_ga_katai' && p.wakiBonusUsed) {
 					cardDesc = `<span style="text-decoration: line-through; opacity: 0.5;">${cardDesc}</span>`;
 				}
 				
@@ -9821,6 +9802,7 @@ const game = {
 
 		this.tempWorkingDeck = [...this.career.activeDeck];
 		this.deckFilter = 'all';
+		if (this.gomaMode) this.setGomaMode(false, true); // never reopen mid-Goma
 
 		this.renderDeckBuilder();
 		document.getElementById('deck-builder-screen').classList.remove('hidden');
@@ -10022,7 +10004,7 @@ const game = {
 			let isDimmed = false;
 
 			if (this.gomaMode) {
-				maxAvailable = totalOwned - equippedInDraft; // You can't burn what is currently drafted!
+				maxAvailable = this.gomaBurnable(cardKey); // Copies in the draft or saved deck are safe
 				displayedAmt = this.gomaSelection[cardKey] || 0;
 				
 				disableAdd = (displayedAmt >= maxAvailable);
@@ -10116,7 +10098,11 @@ const game = {
 	gomaSelection: {},
 
 	toggleGomaMode: function() {
-		this.gomaMode = !this.gomaMode;
+		this.setGomaMode(!this.gomaMode);
+	},
+
+	setGomaMode: function(on, quiet = false) {
+		this.gomaMode = !!on;
 		this.gomaSelection = {}; // Reset selections when toggling
 		
 		const screen = document.getElementById('deck-builder-screen');
@@ -10129,24 +10115,22 @@ const game = {
 			title.innerText = "SAITO GOMA";
 			sub.innerText = "PASS EXCESS RESOURCES THROUGH THE PURIFYING FIRE";
 			counterLabel.innerText = "OFFERINGS: ";
-			if (typeof sound !== 'undefined') sound.play('boom'); // Ominous drum
+			if (!quiet && typeof sound !== 'undefined') sound.play('boom'); // Ominous drum
 		} else {
 			screen.classList.remove('goma-active');
 			title.innerText = "DECK BUILDER";
 			sub.innerText = "MEDITATE ON YOUR STRATEGY";
 			counterLabel.innerText = "DECK: ";
-			if (typeof sound !== 'undefined') sound.play('click');
+			if (!quiet && typeof sound !== 'undefined') sound.play('click');
 		}
 		
-		this.renderDeckBuilder();
+		if (this.tempWorkingDeck) this.renderDeckBuilder();
 	},
 
 	adjustGomaCard: function(cardKey, change) {
 		const currentAmt = this.gomaSelection[cardKey] || 0;
 		
-		// CHANGE: Reference tempWorkingDeck instead of career.activeDeck
-		const equippedAmt = this.tempWorkingDeck.filter(c => c === cardKey).length;
-		const maxOwned = (this.career.cardCollection[cardKey] || 0) - equippedAmt;
+		const maxOwned = this.gomaBurnable(cardKey);
 
 		if (change > 0) {
 			if (currentAmt >= maxOwned) {
@@ -10163,6 +10147,15 @@ const game = {
 		}
 
 		this.renderDeckBuilder(); 
+	},
+
+	// How many copies of a card can go into the fire. Copies used by either the
+	// draft or the saved deck are safe (otherwise: remove from the draft, burn,
+	// cancel, and keep playing with cards you no longer own).
+	gomaBurnable: function(cardKey) {
+		const count = (deck) => (deck || []).filter(c => c === cardKey).length;
+		const inUse = Math.max(count(this.tempWorkingDeck), count(this.career.activeDeck));
+		return Math.max(0, (this.career.cardCollection[cardKey] || 0) - inUse);
 	},
 
 	executeSaitoGoma: function() {
@@ -10293,8 +10286,13 @@ const game = {
 		// We lock in the moves for the animation sequence, then IMMEDIATELY free 
 		// the global state. This prevents a "Slow" client from accidentally deleting
 		// a "Fast" client's queued move for the NEXT round at the end of their animation.
-		const p1Move = this.p1.move;
-		const p2Move = this.p2.move;
+		// A missing or unknown move (lost packet, desync) resolves as a hesitation
+		// instead of crashing the turn and freezing the bout.
+		const p1Move = MOVES[this.p1.move] ? this.p1.move : 'stall';
+		const p2Move = MOVES[this.p2.move] ? this.p2.move : 'stall';
+		if (p1Move !== this.p1.move || p2Move !== this.p2.move) {
+			console.warn('[resolveTurn] Unknown move replaced with stall:', this.p1.move, this.p2.move);
+		}
 		
 		this.matchStats.finalP1Move = p1Move; // Must Cache These so Achievements can track them!
 		this.matchStats.finalP2Move = p2Move;
@@ -10757,9 +10755,12 @@ const game = {
             this.matchStats.roundsAtOneHP = (this.matchStats.roundsAtOneHP || 0) + 1;
         }
 
-        if (isHost && m1.name === "Build Momentum") this.stats.total_build_actions++;
-        if (!isHost && m2.name === "Build Momentum") this.stats.total_build_actions++;
-        if (this.stats.total_build_actions >= 20) this.unlockAchievement('shiko');
+        // Style stats follow this device's player (host/P1, or the online guest).
+        const localMove = isHost ? m1 : m2;
+        if (localMove.name === "Build Momentum") {
+            this.stats.total_build_actions = (this.stats.total_build_actions || 0) + 1;
+            if (this.stats.total_build_actions >= 20) this.unlockAchievement('shiko');
+        }
         
         this.shatterMomentumPips(1, m1.cost);
         this.shatterMomentumPips(2, m2.cost);
@@ -10771,14 +10772,13 @@ const game = {
             if (this.p1.mom != MAX_MOM) this.spawnMomentumIcon(1);
             sound.play('powerup');
             this.p1.mom = Math.min(MAX_MOM, this.p1.mom + 1);
-            if (this.p1.mom === MAX_MOM) this.unlockAchievement('ankogata');
-            if (m1.name === "Build Momentum") this.stats.total_build_actions = (this.stats.total_build_actions || 0) + 1;
         }
         if (m2.type === 'util') {
             if (this.p2.mom != MAX_MOM) this.spawnMomentumIcon(2);
             if (!(m1.type === 'util')) sound.play('powerup');
             this.p2.mom = Math.min(MAX_MOM, this.p2.mom + 1);
         }
+        if (localMove.type === 'util' && (isHost ? this.p1 : this.p2).mom === MAX_MOM) this.unlockAchievement('ankogata');
 
 		const m1Color = m1.type && m1.type.includes('low') ? 'var(--gold)' : 'white';
 		const m2Color = m2.type && m2.type.includes('low') ? 'var(--gold)' : 'white';
@@ -10813,7 +10813,6 @@ const game = {
                     if (p2BuildAnim) p2El.classList.remove(p2BuildAnim);
                     
                     this.shatterBadge(2);
-					triggerDynamicMuffle(m1);
                     this.performImpactEffects(m1);
                     
 					const baseP2FinalHP = this.p2.hp - m1.dmg;
@@ -17408,11 +17407,12 @@ const net = {
 		}
 		
 		if (game.turnPhase > 0) {
-			alert("Opponent fled the Dojo! You win by forfeit.");
+			// Record the win BEFORE resetting: reset() forgets which side we played,
+			// which used to save the host's forfeit win as a loss.
 			const amHost = this.side === 'host';
-			
-			this.reset(); 
 			game.updateMatchStats(amHost, !amHost);
+			alert("Opponent fled the Dojo! You win by forfeit.");
+			game.exitToMenu(); // leaves the frozen board and resets the connection
 			return; 
 		} 
 
@@ -17953,7 +17953,7 @@ const net = {
 			maxBuild: parseInt(document.getElementById('basho-max-build').value),
 			equalizeBuilds: equalizeVal, 
 			cpuFill: this.bashoData.rules.cpuFill || false,
-			cpuDiff: this.bashoData.rules.cpuDiff || 1
+			cpuDiff: this.bashoData.rules.cpuDiff ?? 1
 		};
 
 		try {
@@ -18208,7 +18208,7 @@ const net = {
 			game.playerLoadout = data.players[window.currentUserUID].loadout || game.playerLoadout;
 			game.cpuLoadout = this.bashoCPUData.loadout;
 			
-			const diff = data.rules.cpuDiff || 1;
+			const diff = data.rules.cpuDiff ?? 1;
 			game.loadAI(diff); 
 			
 			const tempMap = { 'tutorial': 0.01, 0: 0.05, 1: 0.12, 2: 0.18, 3: 0.25, 4: 0.30, 5: 0.35 };
@@ -18863,7 +18863,15 @@ game.toggleSeason = function() {
 window.onload = () => game.init();
 
 /* --- DEBUG TOOLS --- */
+// Off for players. Turn on in the browser console with:
+//   localStorage.setItem('sumo_debug', '1')
+game.isDebug = function() {
+    try { return localStorage.getItem('sumo_debug') === '1'; } catch (e) { return false; }
+};
+
+// P on the results screen previews a random promotion ceremony (visual only).
 window.addEventListener('keydown', (e) => {
+    if (!game.isDebug()) return;
     if (e.key.toLowerCase() === 'p') {
         const postMatchOverlay = document.getElementById('post-match-overlay');
         
