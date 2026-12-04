@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <link rel="stylesheet" href="styles.css?1000000163">
+    <link rel="stylesheet" href="styles.css?1000000165">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     
@@ -48,10 +48,6 @@
     </div>
 </div>
 <div id="gyoji-layer"></div>
-
-<button id="skip-tutorial-btn" class="skip-btn hidden" onclick="game.skipTutorial()">
-    SKIP TUTORIAL <span>▶▶</span>
-</button>
 
 <div id="achievement-overlay" class="hidden">
     <div id="ach-icon" style="font-size: 2.5rem;">🏆</div>
@@ -127,6 +123,10 @@
                 <div id="p2-badge" class="move-badge p2">Block</div>
             </div>
         </div>
+
+        <button id="skip-tutorial-btn" class="skip-btn hidden" onclick="game.skipTutorial()">
+            SKIP TUTORIAL <span>▶▶</span>
+        </button>
 
         <div id="tutorial-overlay" class="hidden" onclick="game.nextTutorialStep()">
             <div id="tutorial-text">Welcome to Sumo.</div>
@@ -207,17 +207,14 @@
     <div id="cinematic-quote"></div>
 </div>
 
-<div id="records-overlay" class="overlay hidden" style="display: flex; align-items: center; justify-content: center;">
+<div id="records-overlay" class="overlay hidden menu-motion" style="display: flex; align-items: center; justify-content: center;">
     <div id="records-content">
         </div>
 </div>
 
-<div id="campaign-screen" class="overlay hidden" style="background-color: #f4ecd8; background-image: url('https://www.transparenttextures.com/patterns/handmade-paper.png');">
-    <h2 class="title-hero" style="font-size: 2.5rem; margin-bottom: 10px; display: flex; flex-direction: column; align-items: center; text-shadow: 0 2px 4px rgba(0,0,0,0.2);">
-    BANZUKE
-    <span style="font-family: var(--font-kanji), serif; font-size: 1.2rem; letter-spacing: 8px; color: #b8860b; margin-top: -5px; opacity: 1; text-shadow: 1px 1px 0px rgba(255,255,255,0.4);">
-        番付
-    </span></h2>
+<div id="campaign-screen" class="overlay hidden menu-motion">
+    <h2 class="screen-title campaign-title">BANZUKE</h2>
+    <div class="screen-kanji"><span>番付</span></div>
 	<button id="btn-practice" onclick="game.openPracticeMinigame()" style="
 		position: absolute; 
 		top: 20px; 
@@ -248,7 +245,7 @@
 			<circle cx="50" cy="50" r="6" fill="#4a3728" />
 		</svg>
 	</button>
-    <div class="subtitle" style="margin-bottom: 25px; color: #4a3728; font-style: italic; opacity: 0.8;">RISE TO THE TOP</div>
+    <div class="screen-sub">Rise to the top</div>
 
     <div id="seasonal-basho-banner" style="
         display: flex; align-items: center; justify-content: center; gap: 20px;
@@ -349,14 +346,14 @@
         </button>
     </div>
 
-    <button class="menu-btn secondary" onclick="game.backToTitle()" style="margin-top: 20px;">BACK</button>
+    <button class="menu-btn secondary" data-back onclick="game.backToTitle()" style="margin-top: 20px;">BACK</button>
 </div>
 
-<div id="stable-screen" class="overlay hidden" style="justify-content: flex-start; padding-top: 20px;">
+<div id="stable-screen" class="overlay hidden menu-motion" style="justify-content: flex-start; padding-top: 20px;">
     <div id="stable-sakura" class="sakura-container" style="z-index: 1;"></div>
 
-    <h1 class="title-hero" style="font-size: 2.2rem; z-index: 10; position: relative; margin-bottom: 0;">THE STABLE</h1>
-	<div class="stable-subtitle-kanji" style="z-index: 10; position: relative; font-size: 1rem; color: rgba(44,44,44,0.8); letter-spacing: 10px; margin-top: -5px; margin-bottom: 15px; text-align: center; width: 100%;">部屋</div>
+    <h1 class="screen-title" style="z-index: 10; position: relative;">THE STABLE</h1>
+	<div class="screen-kanji stable-subtitle-kanji" style="z-index: 10; position: relative;"><span>部屋</span></div>
     
 	<div class="stable-layout" style="z-index: 10; position: relative; width: 100%; display: flex; flex-direction: column; align-items: center;">
         <div class="rikishi-preview-container">
@@ -380,17 +377,18 @@
         </div>
     </div>
     
-    <button class="menu-btn secondary" style="z-index: 10; position: relative; margin-top: 15px;" onclick="game.closeStable()">RETURN</button>
+    <button class="menu-btn secondary" data-back style="z-index: 10; position: relative; margin-top: 15px;" onclick="game.closeStable()">RETURN</button>
 </div>
 
-<div id="build-screen" class="overlay hidden">
-    <h1 class="title-hero" style="font-size: 2.2rem;">PREPARE RIKISHI</h1>
+<div id="build-screen" class="overlay hidden menu-screen menu-motion">
+    <h1 class="screen-title">PREPARE RIKISHI</h1>
+    <div class="screen-kanji"><span>支度</span></div>
     
-    <div id="build-vs-text" class="title-sub hidden" style="color: var(--accent-red); margin-bottom: 10px; font-family: var(--font-ui);">
+    <div id="build-vs-text" class="screen-sub hidden">
         VS <span id="build-opp-name">OPPONENT</span>
     </div>
     
-    <p id="build-msg" class="title-sub" style="color: #666; font-family: var(--font-ui);">ALLOCATE STARTING STATS</p>
+    <p id="build-msg" class="screen-sub">ALLOCATE STARTING STATS</p>
     
     <div class="custom-build-container">
         <div class="stat-row">
@@ -453,154 +451,173 @@
     <div id="practice-gyoji-shout" style="position: absolute; top: 15%; font-family: var(--font-title), sans-serif; font-size: 4rem; color: #fff; text-shadow: 0 4px 10px rgba(0,0,0,0.9), 0 0 20px #e74c3c; opacity: 0; transition: opacity 0.3s; text-align: center; z-index: 20;"></div>
 </div>
 
-<div id="practice-results-screen" class="overlay hidden" style="background-color: rgba(0,0,0,0.8); z-index: 105;">
-    <div class="banzuke-window" style="width: 500px; padding: 30px; text-align: center; background: #f4ecd8 url('https://www.transparenttextures.com/patterns/handmade-paper.png');">
-        <h2 style="font-family: var(--font-title); color: #8b0000; font-size: 2rem; margin-bottom: 5px;">TRAINING COMPLETE</h2>
-        <div style="font-family: var(--font-title); font-size: 1.2rem; color: #4a3728; letter-spacing: 4px; margin-bottom: 25px;">稽古終了</div>
+<div id="practice-results-screen" class="overlay hidden menu-modal" style="z-index: 105;">
+    <div class="menu-modal-card practice-card">
+        <h2 class="menu-modal-title">TRAINING COMPLETE</h2>
+        <div class="screen-kanji"><span>稽古終了</span></div>
         
-        <div style="display: flex; justify-content: space-around; background: rgba(0,0,0,0.05); padding: 20px; border-radius: 8px; margin-bottom: 25px;">
+        <div class="practice-stats">
             <div>
-                <div style="font-size: 0.8rem; color: #666; font-weight: bold;">CHECKS PASSED</div>
+                <div class="practice-stat-label">CHECKS PASSED</div>
                 <div id="practice-passes-text" style="font-size: 2rem; color: #2c2c2c; font-family: var(--font-title);">0/0</div>
             </div>
             <div>
-                <div style="font-size: 0.8rem; color: #666; font-weight: bold;">PERFECT RATIO</div>
+                <div class="practice-stat-label">PERFECT RATIO</div>
                 <div id="practice-percent-text" style="font-size: 2rem; color: var(--gold); font-family: var(--font-title);">0%</div>
             </div>
         </div>
 
-        <div id="practice-history-icons" style="display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-bottom: 25px;">
+        <div id="practice-history-icons" style="display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-bottom: 20px;">
         </div>
 
-        <div id="practice-reward-text" style="font-size: 1.1rem; color: #4a3728; margin-bottom: 25px; font-weight: bold;">
+        <div id="practice-reward-text" style="font-size: 1.05rem; color: #4a3728; margin-bottom: 22px; font-weight: bold;">
             </div>
 
-        <button class="menu-btn" onclick="game.closePracticeMinigame()" style="background: #8b0000; color: #fff; width: 100%;">RETURN TO BANZUKE</button>
+        <button class="menu-btn accent" onclick="game.closePracticeMinigame()">RETURN TO BANZUKE</button>
     </div>
 </div>
 
-<div id="online-waiting-loadout" class="overlay hidden">
-    <h1 class="title-hero" style="font-size: 2.2rem;">FINALIZING...</h1>
-    <p class="title-sub pulsing-text" style="color: var(--accent-red); margin-top: 20px; font-family: var(--font-ui);">
+<div id="online-waiting-loadout" class="overlay hidden menu-screen menu-motion">
+    <h1 class="screen-title">FINALIZING...</h1>
+    <p class="screen-sub pulsing-text">
         Waiting for opponent to finalize loadout...
     </p>
 </div>
 
-<div id="invite-overlay" class="hidden" style="position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(30,30,30,0.95); border: 2px solid var(--gold); padding: 15px 25px; border-radius: 8px; z-index: 9999; color: white; display: flex; flex-direction: column; align-items: center; box-shadow: 0 4px 15px rgba(0,0,0,0.5);">
-    <div style="font-size: 1.5rem; margin-bottom: 5px;">✉️</div>
-    <div style="font-size: 0.8rem; color: var(--gold); text-transform: uppercase; font-weight:bold; margin-bottom:5px;">CHALLENGE RECEIVED</div>
-    <div id="invite-sender-name" style="font-weight: bold; font-size: 1.1rem; margin-bottom: 15px;">Player Name</div>
-    <div style="display: flex; gap: 10px;">
-        <button class="menu-btn" style="padding: 5px 15px; font-size: 0.9rem;" onclick="net.acceptInvite()">ACCEPT</button>
-        <button class="menu-btn secondary" style="padding: 5px 15px; font-size: 0.9rem;" onclick="net.declineInvite()">DECLINE</button>
+<div id="invite-overlay" class="invite-toast hidden" role="alert">
+    <div class="invite-toast-icon">✉️</div>
+    <div class="invite-toast-kicker">CHALLENGE RECEIVED</div>
+    <div id="invite-sender-name" class="invite-toast-name">Player Name</div>
+    <div class="invite-toast-actions">
+        <button class="menu-btn" onclick="net.acceptInvite()">ACCEPT</button>
+        <button class="menu-btn on-dark" onclick="net.declineInvite()">DECLINE</button>
     </div>
 </div>
 
-<div id="online-menu" class="overlay hidden" style="justify-content: center; align-items: center; text-align: center;">
-    <h2 style="font-family: var(--font-title); font-size: 2rem; margin-bottom: 20px;">ONLINE DOJO</h2>
-    
-    <div id="online-main" style="width: 100%; max-width: 400px; margin: 0 auto;">
-        <p style="margin-bottom: 15px; font-size: 1.2rem;">Enter the queue to face an opponent.</p>
+<div id="online-menu" class="overlay hidden menu-screen menu-motion">
+    <div class="menu-column">
+        <h2 class="screen-title">ONLINE DOJO</h2>
+        <div class="screen-kanji"><span>道場</span></div>
         
-		<div id="mm-options" style="margin-bottom: 15px; padding: 15px; background: rgba(0,0,0,0.3); border: 1px solid var(--gold); border-radius: 8px; text-align: left;">
-            <label style="display: block; margin-bottom: 10px; cursor: pointer;">
-                <input type="checkbox" id="mm-skill-limit" checked> 
-                <strong>Strict Matchmaking</strong> (Opponent must be within ±200¥)
-            </label>
-            <label style="display: block; margin-bottom: 10px; cursor: pointer;">
-                <input type="checkbox" id="mm-blitz-mode"> 
-                <span style="color: #e74c3c;"><strong>⚡ Blitz Mode</strong> (5s Move Timer)</span>
-            </label>
-            <label style="display: block; cursor: pointer;">
-                <strong>Build Tier:</strong> 
-                <select id="mm-max-build" style="background: #222; color: #fff; border: 1px solid #555; padding: 5px; margin-top: 5px; width: 100%;">
-                    <option value="4">Oichomage</option>
-                    <option value="3">Tsuyamage</option>
-                    <option value="2">Chonmage</option>
-                    <option value="1">Mage</option>
-                    <option value="0">Zambara (Short Hair)</option>
-                </select>
-            </label>
-        </div>		
-        <button class="menu-btn" onclick="net.findMatch()">START MATCHMAKING</button>
-		<button class="menu-btn" style="background-color: #8b0000; color: #fff; border-color: #8b0000;" onclick="net.showBashoBrowser()">ONLINE BASHO</button>
-        <button class="menu-btn" style="border-color: var(--gold); color: var(--gold);" onclick="net.showInviteScreen()">INVITE TO MATCH</button>
-        <button class="menu-btn secondary" onclick="game.backToTitle()">BACK</button>
-    </div>
-
-    <div id="online-invite-screen" class="hidden" style="width: 100%; max-width: 400px; margin: 0 auto;">
-        <p style="margin-bottom: 15px; font-size: 1.2rem;">Enter Opponent's UID or G-mail</p>
-        
-        <div id="invite-options" style="margin-bottom: 15px; padding: 15px; background: rgba(0,0,0,0.3); border: 1px solid var(--gold); border-radius: 8px; text-align: left;">
-            <label style="display: block; margin-bottom: 10px; cursor: pointer;">
-                <input type="checkbox" id="invite-casual"> 
-                <strong>Casual Match</strong> (No Hosho-kin won or lost)
-            </label>
-            <label style="display: block; margin-bottom: 10px; cursor: pointer;">
-                <input type="checkbox" id="invite-blitz-mode"> 
-                <span style="color: #e74c3c;"><strong>⚡ Blitz Mode</strong> (5s Move Timer)</span>
-            </label>
-            <label style="display: block; cursor: pointer;">
-                <strong>Build Tier:</strong> 
-                <select id="invite-max-build" style="background: #222; color: #fff; border: 1px solid #555; padding: 5px; margin-top: 5px; width: 100%;">
-                </select>
-            </label>
+        <div id="online-main" class="online-panel">
+            <p class="screen-sub">Enter the queue to face an opponent</p>
+            
+            <div id="mm-options" class="menu-panel">
+                <label class="menu-check">
+                    <input type="checkbox" id="mm-skill-limit" checked>
+                    <span><strong>Strict Matchmaking</strong><span class="hint">Opponent must be within ±200¥</span></span>
+                </label>
+                <label class="menu-check blitz">
+                    <input type="checkbox" id="mm-blitz-mode">
+                    <span><strong>⚡ Blitz Mode</strong><span class="hint">5s move timer</span></span>
+                </label>
+                <label class="menu-field">Build Tier
+                    <select id="mm-max-build" class="menu-select">
+                        <option value="4">Oichomage</option>
+                        <option value="3">Tsuyamage</option>
+                        <option value="2">Chonmage</option>
+                        <option value="1">Mage</option>
+                        <option value="0">Zambara (Short Hair)</option>
+                    </select>
+                </label>
+            </div>
+            <div class="menu-stack">
+                <button class="menu-btn" onclick="net.findMatch()">START MATCHMAKING</button>
+                <button class="menu-btn accent" onclick="net.showBashoBrowser()">ONLINE BASHO</button>
+                <button class="menu-btn gold" onclick="net.showInviteScreen()">INVITE TO MATCH</button>
+                <button class="menu-btn secondary" data-back onclick="game.backToTitle()">BACK</button>
+            </div>
         </div>
 
-        <input type="text" id="invite-uid-input" placeholder="Paste UID or G-mail here..." style="padding: 10px; width: 100%; box-sizing: border-box; margin-bottom: 15px; font-family: var(--font-ui); text-align: center; font-weight: bold;">
-        <button class="menu-btn" onclick="net.sendInvite()">SEND CHALLENGE</button>
-        <button class="menu-btn secondary" onclick="net.cancelInviteScreen()">CANCEL</button>
-    </div>
+        <div id="online-invite-screen" class="online-panel hidden">
+            <p class="screen-sub">Enter your opponent's UID or G-mail</p>
+            
+            <div id="invite-options" class="menu-panel">
+                <label class="menu-check">
+                    <input type="checkbox" id="invite-casual">
+                    <span><strong>Casual Match</strong><span class="hint">No Hosho-kin won or lost</span></span>
+                </label>
+                <label class="menu-check blitz">
+                    <input type="checkbox" id="invite-blitz-mode">
+                    <span><strong>⚡ Blitz Mode</strong><span class="hint">5s move timer</span></span>
+                </label>
+                <label class="menu-field">Build Tier
+                    <select id="invite-max-build" class="menu-select">
+                    </select>
+                </label>
+                <label class="menu-field">Opponent
+                    <input type="text" id="invite-uid-input" class="menu-input centered" placeholder="Paste UID or G-mail here...">
+                </label>
+            </div>
+            <div class="menu-stack">
+                <button class="menu-btn" onclick="net.sendInvite()">SEND CHALLENGE</button>
+                <button class="menu-btn secondary" data-back onclick="net.cancelInviteScreen()">CANCEL</button>
+            </div>
+        </div>
 
-    <div id="online-waiting-invite" class="hidden" style="width: 100%; max-width: 400px; margin: 0 auto;">
-        <p id="invite-status-text" class="pulsing-text" style="font-size: 1.5rem; font-weight: bold; margin-bottom: 30px;">
-            Challenge Sent... Waiting for response.
-        </p>
-        <button class="menu-btn secondary" onclick="net.cancelSentInvite()">REVOKE CHALLENGE</button>
-    </div>
+        <div id="online-waiting-invite" class="online-panel hidden">
+            <p id="invite-status-text" class="menu-status pulsing-text">
+                Challenge Sent... Waiting for response.
+            </p>
+            <div class="menu-stack">
+                <button class="menu-btn secondary" onclick="net.cancelSentInvite()">REVOKE CHALLENGE</button>
+            </div>
+        </div>
 
-    <div id="online-searching" class="hidden" style="width: 100%; max-width: 400px; margin: 0 auto;">
-        <p id="matchmaking-status" class="pulsing-text" style="font-size: 1.5rem; font-weight: bold; margin-bottom: 30px;">
-            Searching for Match...
-        </p>
-        <button class="menu-btn secondary" onclick="game.cancelMatchmaking()">CANCEL</button>
+        <div id="online-searching" class="online-panel hidden">
+            <p id="matchmaking-status" class="menu-status pulsing-text">
+                Searching for Match...
+            </p>
+            <div class="menu-stack">
+                <button class="menu-btn secondary" data-back onclick="game.cancelMatchmaking()">CANCEL</button>
+            </div>
+        </div>
     </div>
 </div>
 
-<div id="basho-browser-screen" class="overlay hidden" style="background-color: #f4ecd8; background-image: url('https://www.transparenttextures.com/patterns/handmade-paper.png'); justify-content: flex-start; padding-top: 40px; overflow-y: auto;">
-    <h2 class="title-hero" style="font-size: 2.5rem; margin-bottom: 10px;">TOURNAMENTS</h2>
-    <p class="subtitle" style="margin-bottom: 20px;">JOIN OR HOST A BASHO</p>
-    
-    <div style="display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; justify-content: center;">
-        <button class="menu-btn" onclick="net.promptHostBasho()">HOST BASHO</button>
-        <button class="menu-btn secondary" onclick="net.promptJoinPrivateBasho()" style="min-width: 150px; font-size: 0.9rem; border-color: var(--gold); color: var(--gold);">JOIN PRIVATE</button>
+<div id="basho-browser-screen" class="overlay hidden menu-screen menu-motion">
+    <div class="menu-column wide">
+        <h2 class="screen-title">TOURNAMENTS</h2>
+        <div class="screen-kanji"><span>場所</span></div>
+        <p class="screen-sub">Join or host a basho</p>
+        
+        <div class="menu-row">
+            <button class="menu-btn" onclick="net.promptHostBasho()">HOST BASHO</button>
+            <button class="menu-btn gold" onclick="net.promptJoinPrivateBasho()">JOIN PRIVATE</button>
+        </div>
+        
+        <div id="basho-list-container" class="menu-panel basho-list">
+            <div id="basho-empty-msg" class="menu-empty">Searching for active tournaments...</div>
+        </div>
+        
+        <button class="menu-btn secondary" data-back onclick="net.closeBashoBrowser()">BACK</button>
     </div>
-    
-    <div id="basho-list-container" style="width: 90%; max-width: 600px; background: rgba(0,0,0,0.05); border: 2px solid #c2b280; border-radius: 8px; padding: 10px; min-height: 250px; display: flex; flex-direction: column; gap: 10px;">
-        <div id="basho-empty-msg" style="text-align: center; color: #888; margin-top: 30px; font-style: italic;">Searching for active tournaments...</div>
-    </div>
-    
-    <button class="menu-btn secondary" style="margin-top: 20px;" onclick="net.closeBashoBrowser()">BACK</button>
 </div>
 
-<div id="host-basho-modal" class="overlay hidden" style="background: rgba(0,0,0,0.8); z-index: 2500;">
-    <div class="overlay-content" style="background: #fff; padding: 25px; border-radius: 12px; border: 3px solid var(--gold); max-width: 350px; width: 90%;">
-        <h3 style="font-family: var(--font-title); color: var(--ink-color); margin-top: 0; margin-bottom: 20px;">HOST TOURNAMENT</h3>
+<div id="host-basho-modal" class="overlay hidden menu-modal">
+    <div class="overlay-content menu-modal-card">
+        <h3 class="menu-modal-title">HOST TOURNAMENT</h3>
         
-        <input type="text" id="host-basho-name-input" placeholder="Tournament Name" style="width: 100%; padding: 10px; margin-bottom: 10px; box-sizing: border-box; font-family: var(--font-ui); font-weight: bold;">
-        <input type="text" id="host-basho-alias-input" placeholder="Your Display Name (Optional)" style="width: 100%; padding: 10px; margin-bottom: 15px; box-sizing: border-box; font-family: var(--font-ui); font-weight: bold;">
-        
-        <label style="display: block; text-align: left; margin-bottom: 5px; font-family: var(--font-ui); font-weight: bold; cursor: pointer;">
-            <input type="checkbox" id="host-basho-private" onchange="document.getElementById('host-basho-code-container').classList.toggle('hidden')"> Private Match
+        <label class="menu-field">Tournament Name
+            <input type="text" id="host-basho-name-input" class="menu-input" placeholder="Tournament Name">
+        </label>
+        <label class="menu-field">Display Name
+            <input type="text" id="host-basho-alias-input" class="menu-input" placeholder="Your Display Name (Optional)">
         </label>
         
-        <label style="display: block; text-align: left; margin-bottom: 5px; font-family: var(--font-ui); font-weight: bold; cursor: pointer;">
-            <input type="checkbox" id="host-basho-cpufill" onchange="document.getElementById('host-basho-cpu-settings').classList.toggle('hidden')"> CPU Match
-        </label>
+        <div class="menu-checks">
+            <label class="menu-check">
+                <input type="checkbox" id="host-basho-private" onchange="document.getElementById('host-basho-code-container').classList.toggle('hidden')"> <span><strong>Private Match</strong></span>
+            </label>
+            
+            <label class="menu-check">
+                <input type="checkbox" id="host-basho-cpufill" onchange="document.getElementById('host-basho-cpu-settings').classList.toggle('hidden')"> <span><strong>CPU Match</strong></span>
+            </label>
+        </div>
         
-        <div id="host-basho-cpu-settings" class="hidden" style="margin-bottom: 15px; display:flex; justify-content:space-between; align-items:center;">
-            <span style="font-family: var(--font-ui); font-size: 0.9em; font-weight:bold;">CPU Division:</span>
-            <select id="host-basho-cpu-diff" style="padding: 5px; font-family: var(--font-ui); font-weight: bold;">
+        <div id="host-basho-cpu-settings" class="hidden menu-inline-field">
+            <span>CPU Division</span>
+            <select id="host-basho-cpu-diff" class="menu-select">
                 <option value="1">Jonidan</option>
 				<option value="2">Sandanme</option>
                 <option value="3">Makushita</option>
@@ -608,54 +625,55 @@
                 <option value="5">Makuuchi</option>
             </select>
         </div>
-        <div id="host-basho-code-container" class="hidden" style="margin-bottom: 15px;">
-            <input type="text" id="host-basho-code-input" placeholder="Create Passcode" style="width: 100%; padding: 10px; box-sizing: border-box; font-family: var(--font-ui); font-weight: bold; color: var(--accent-red);">
+        <div id="host-basho-code-container" class="hidden">
+            <input type="text" id="host-basho-code-input" class="menu-input code" placeholder="Create Passcode">
         </div>
         
-        <div style="display: flex; gap: 10px; justify-content: space-between;">
-            <button class="menu-btn" style="flex: 1; padding: 10px; min-width: 0;" onclick="net.createBasho()">CREATE</button>
-            <button class="menu-btn secondary" style="flex: 1; padding: 10px; min-width: 0;" onclick="document.getElementById('host-basho-modal').classList.add('hidden')">CANCEL</button>
-        </div>
-    </div>
-</div>
-
-<div id="join-basho-modal" class="overlay hidden" style="background: rgba(0,0,0,0.8); z-index: 2500;">
-    <div class="overlay-content" style="background: #fff; padding: 25px; border-radius: 12px; border: 3px solid var(--gold); max-width: 350px; width: 90%;">
-        <h3 style="font-family: var(--font-title); color: var(--ink-color); margin-top: 0; margin-bottom: 20px;">JOIN TOURNAMENT</h3>
-        
-        <input type="text" id="join-basho-alias-input" placeholder="Your Display Name (Optional)" style="width: 100%; padding: 10px; margin-bottom: 15px; box-sizing: border-box; font-family: var(--font-ui); font-weight: bold;">
-        
-        <div id="join-basho-code-container" class="hidden" style="margin-bottom: 15px;">
-            <input type="text" id="join-basho-code-input" placeholder="Passcode (Required)" style="width: 100%; padding: 10px; box-sizing: border-box; font-family: var(--font-ui); font-weight: bold; color: var(--accent-red);">
-        </div>
-        
-        <div style="display: flex; gap: 10px; justify-content: space-between;">
-            <button class="menu-btn" style="flex: 1; padding: 10px; min-width: 0;" onclick="net.confirmJoinBasho()">JOIN</button>
-            <button class="menu-btn secondary" style="flex: 1; padding: 10px; min-width: 0;" onclick="document.getElementById('join-basho-modal').classList.add('hidden')">CANCEL</button>
+        <div class="menu-actions">
+            <button class="menu-btn" onclick="net.createBasho()">CREATE</button>
+            <button class="menu-btn secondary" data-back onclick="document.getElementById('host-basho-modal').classList.add('hidden')">CANCEL</button>
         </div>
     </div>
 </div>
 
-<div id="basho-lobby-screen" class="overlay hidden" style="background-color: #f4ecd8; background-image: url('https://www.transparenttextures.com/patterns/rice-paper.png'); justify-content: flex-start; padding-top: 20px; overflow-y: auto;">
-    <div style="width: 100%; max-width: 1000px; display: flex; flex-direction: column; align-items: center;">
-        <h2 class="title-hero" id="lobby-basho-name" style="font-size: 2.2rem; margin-bottom: 5px; color: #8b0000; text-align: center;">Grand Tournament</h2>
-        <div class="subtitle" id="lobby-basho-host-label" style="margin-bottom: 20px;">Hosted by: PlayerName</div>
+<div id="join-basho-modal" class="overlay hidden menu-modal">
+    <div class="overlay-content menu-modal-card">
+        <h3 class="menu-modal-title">JOIN TOURNAMENT</h3>
         
-        <div style="display: flex; flex-wrap: wrap; gap: 20px; justify-content: center; width: 95%;">
-            <div class="banzuke-window" id="basho-settings-panel" style="flex: 1; min-width: 280px; padding: 15px;">
-                <h3 style="margin-top:0; border-bottom: 2px solid var(--gold); padding-bottom:5px; font-family: var(--font-title); text-align: left;">TOURNAMENT RULES</h3>
-                <div id="basho-host-settings" style="text-align: left; opacity: 0.6; pointer-events: none; font-family: var(--font-ui);">
-                    <label style="display: block; margin-bottom: 10px; cursor: pointer;">
-                        <input type="checkbox" id="basho-casual"> 
-                        <strong>Casual Basho</strong> (No Rank changes)
+        <label class="menu-field">Display Name
+            <input type="text" id="join-basho-alias-input" class="menu-input" placeholder="Your Display Name (Optional)">
+        </label>
+        
+        <div id="join-basho-code-container" class="hidden">
+            <input type="text" id="join-basho-code-input" class="menu-input code" placeholder="Passcode (Required)">
+        </div>
+        
+        <div class="menu-actions">
+            <button class="menu-btn" onclick="net.confirmJoinBasho()">JOIN</button>
+            <button class="menu-btn secondary" data-back onclick="document.getElementById('join-basho-modal').classList.add('hidden')">CANCEL</button>
+        </div>
+    </div>
+</div>
+
+<div id="basho-lobby-screen" class="overlay hidden menu-screen menu-motion">
+    <div class="menu-column xwide">
+        <h2 class="screen-title lobby-title" id="lobby-basho-name">Grand Tournament</h2>
+        <div class="screen-sub" id="lobby-basho-host-label">Hosted by: PlayerName</div>
+        
+        <div class="lobby-grid">
+            <div class="menu-panel" id="basho-settings-panel">
+                <h3 class="menu-panel-title">TOURNAMENT RULES</h3>
+                <div id="basho-host-settings" style="opacity: 0.6; pointer-events: none;">
+                    <label class="menu-check">
+                        <input type="checkbox" id="basho-casual">
+                        <span><strong>Casual Basho</strong><span class="hint">No rank changes</span></span>
                     </label>
-                    <label style="display: block; margin-bottom: 10px; cursor: pointer;">
-                        <input type="checkbox" id="basho-blitz"> 
-                        <span style="color: #e74c3c;"><strong>⚡ Blitz Mode</strong> (5s Turns)</span>
+                    <label class="menu-check blitz">
+                        <input type="checkbox" id="basho-blitz">
+                        <span><strong>⚡ Blitz Mode</strong><span class="hint">5s turns</span></span>
                     </label>
-                    <label style="display: block; margin-bottom: 10px; cursor: pointer;">
-                        <strong>Build Tier:</strong> 
-                        <select id="basho-max-build" style="background: #222; color: #fff; border: 1px solid #555; padding: 5px; width: 100%; margin-top: 5px;">
+                    <label class="menu-field">Build Tier
+                        <select id="basho-max-build" class="menu-select">
                             <option value="4">Oichomage</option>
                             <option value="3">Tsuyamage</option>
                             <option value="2">Chonmage</option>
@@ -664,68 +682,72 @@
                         </select>
                     </label>
                     
-                    <label style="display: block; margin-bottom: 10px; cursor: pointer;">
-                        <input type="checkbox" id="basho-equalize"> 
-                        <strong style="color: #27ae60;">Equalize Builds</strong> 
-                        <div style="font-size: 0.8rem; margin-left: 20px; opacity: 0.8;">Boosts all players to match the Build Tier</div>
+                    <label class="menu-check equalize" style="margin-top: 8px;">
+                        <input type="checkbox" id="basho-equalize">
+                        <span><strong>Equalize Builds</strong><span class="hint">Boosts all players to match the Build Tier</span></span>
                     </label>
-                    <label style="display: block; cursor: pointer;">
-                        <strong>Max Players:</strong> 
-                        <select id="basho-max-players" style="background: #222; color: #fff; border: 1px solid #555; padding: 5px; width: 100%; margin-top: 5px;">
+                    <label class="menu-field">Max Players
+                        <select id="basho-max-players" class="menu-select">
                             <option value="4">4 Players (Semi-Finals)</option>
                             <option value="8">8 Players (Quarter-Finals)</option>
                             <option value="16">16 Players (Full Basho)</option>
                         </select>
                     </label>
                 </div>
-                <div id="host-only-warning" style="font-size: 0.75rem; color: #8b0000; margin-top: 15px; font-weight: bold; font-style: italic; text-align: left;">Only the host can modify settings.</div>
+                <div id="host-only-warning" class="menu-note">Only the host can modify settings.</div>
             </div>
 
-            <div class="banzuke-window" style="flex: 2; min-width: 300px; padding: 15px;">
-                <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid var(--gold); padding-bottom: 5px; margin-bottom: 10px;">
-                    <h3 style="margin: 0; font-family: var(--font-title);">RIKISHI ROSTER</h3>
-                    <span id="lobby-player-count" style="font-weight: bold; color: #8b0000; font-family: var(--font-ui); font-size: 1.2rem;">1 / 8</span>
+            <div class="menu-panel">
+                <div class="menu-panel-title">
+                    <span>RIKISHI ROSTER</span>
+                    <span id="lobby-player-count">1 / 8</span>
                 </div>
-                <div id="basho-player-list" style="display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; padding-right: 5px;">
+                <div id="basho-player-list">
                     </div>
             </div>
         </div>
 
-        <div style="margin-top: 30px; display: flex; gap: 15px; flex-wrap: wrap; justify-content: center;">
-            <button id="btn-start-basho" class="menu-btn hidden" onclick="net.startBasho()" style="background: #27ae60; border-color: #27ae60;">START TOURNAMENT</button>
+        <div class="menu-row lobby-actions">
+            <button id="btn-start-basho" class="menu-btn success hidden" onclick="net.startBasho()">START TOURNAMENT</button>
             <button class="menu-btn secondary" onclick="net.leaveBashoLobby()">LEAVE BASHO</button>
         </div>
     </div>
 </div>
 
-<div id="basho-results-screen" class="overlay hidden" style="background-color: #1a1a1a; background-image: radial-gradient(circle at center, rgba(44, 44, 44, 0.8) 0%, #000 100%); justify-content: flex-start; padding-top: 40px; overflow-y: auto;">
-    <h2 class="title-hero" style="font-size: 2.5rem; margin-bottom: 5px; color: var(--gold); text-shadow: 0 4px 10px rgba(0,0,0,0.8);">BASHO RESULTS</h2>
-    <div class="subtitle" style="margin-bottom: 25px; color: #fff;">FINAL STANDINGS</div>
+<div id="basho-results-screen" class="overlay hidden menu-dark-screen menu-motion">
+    <div class="menu-column xwide">
+        <h2 class="screen-title on-dark">BASHO RESULTS</h2>
+        <div class="screen-kanji on-dark"><span>千秋楽</span></div>
+        <div class="screen-sub on-dark">Final Standings</div>
 
-    <div class="banzuke-window" style="width: 95%; max-width: 850px; padding: 20px; text-align: left;">
-        <div id="basho-standings-list" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; align-content: start;">
+        <div class="results-board">
+            <div id="basho-standings-list">
+            </div>
         </div>
+        
+        <div id="host-post-basho-controls" class="hidden menu-row">
+            <button class="menu-btn gilded" onclick="net.rematchBasho()">PLAY AGAIN</button>
+            <button class="menu-btn danger" onclick="net.disbandBasho()">DISBAND</button>
+        </div>
+        
+        <button id="client-post-basho-exit" class="menu-btn on-dark" onclick="net.leaveBashoLobby()">RETURN TO DOJO</button>
     </div>
-    
-    <div id="host-post-basho-controls" class="hidden" style="margin-top: 25px; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;">
-        <button class="menu-btn" onclick="net.rematchBasho()">PLAY AGAIN</button>
-        <button class="menu-btn secondary" onclick="net.disbandBasho()" style="border-color: #e74c3c; color: #e74c3c;">DISBAND</button>
-    </div>
-    
-    <button id="client-post-basho-exit" class="menu-btn secondary" style="margin-top: 25px; border-color: #fff; color: #fff;" onclick="net.leaveBashoLobby()">RETURN TO DOJO</button>
 </div>
 
-<div id="rules-overlay" class="overlay hidden" style="justify-content: flex-start; padding-top: 50px; overflow-y: auto; background: rgba(50,50,50,0.95);">
-    <h2 style="font-family: var(--font-title); letter-spacing: 4px;color: #eee">THE WAY OF SUMO</h2>
-    <div style="max-width: 600px; text-align: left; padding: 20px; line-height: 1.6; color: #eee;">
+<div id="rules-overlay" class="overlay hidden menu-modal">
+    <div class="menu-modal-card rules-card">
+    <button class="menu-close" data-back onclick="game.closeRules()" aria-label="Close rules">✕</button>
+    <h2 class="screen-title">THE WAY OF SUMO</h2>
+    <div class="screen-kanji"><span>相撲道</span></div>
+    <div class="rules-body">
         
         <p><strong>GOAL:</strong> Dominate the Dohyo by reducing your opponent's <strong>Will (HP)</strong> to 0 through superior technique and timing.</p>
         
         <p><strong>MECHANICS:</strong> Each turn, both Rikishi choose their action simultaneously. Kimarite consume <strong>Momentum</strong>—the spiritual energy of the match.</p>
 
-        <hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.2); margin: 20px 0;">
+        <hr class="rules-divider">
 
-        <h3 style="color: var(--accent-red); letter-spacing: 2px;">KIMARITE TECHNIQUES (Kimarite)</h3>
+        <h3 style="color: var(--accent-red);">KIMARITE TECHNIQUES (Kimarite)</h3>
         <p>Your arsenal is selected within <strong>The Stable (部屋 - Heya)</strong>. Under the <em>Technique</em> tab, you may customize your loadout to suit your fighting style.</p>
         
         <ul style="list-style: none; padding: 0;">
@@ -747,9 +769,9 @@
             <strong>⚔️ CLASH RULE:</strong> If both players attack, the move with <strong>Higher Damage</strong> wins, completely canceling the weaker strike!
         </p>
         
-        <hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.2); margin: 20px 0;">
+        <hr class="rules-divider">
 
-        <h3 style="color: #27ae60; letter-spacing: 2px;">DEFENSE (Bogyo)</h3>
+        <h3 style="color: #27ae60;">DEFENSE (Bogyo)</h3>
         <p>Defensive stances cost <strong>No Momentum</strong>. To survive the ring, you must predict your opponent's intent.</p>
         
         <ul style="list-style: none; padding: 0;">
@@ -761,19 +783,20 @@
             🛡️ <strong>IRON WALL:</strong> Achieving a Perfect Block activates your Iron Wall. Every <strong>consecutive Perfect Block</strong> while the wall is active instantly generates <strong>+1 Momentum</strong>!
         </p>
 
-        <div style="text-align: center; margin-top: 40px; padding-bottom: 40px;">
-            <button class="menu-btn" style="padding: 15px 40px; font-size: 1.2rem;" onclick="game.closeRules()">HAKKEYOI!</button>
-        </div>
+    </div>
+    <div class="rules-footer">
+        <button class="menu-btn" onclick="game.closeRules()">HAKKEYOI!</button>
+    </div>
     </div>
 </div>
 
-<div id="turn-overlay" class="overlay hidden" style="background: rgba(255,255,255,1);">
-    <h2 id="turn-msg" style="font-size: 2.0rem;">PLAYER 2 TURN</h2>
-    <p>Pass the device...</p>
+<div id="turn-overlay" class="overlay hidden menu-screen menu-motion">
+    <h2 id="turn-msg" class="screen-title">PLAYER 2 TURN</h2>
+    <p class="screen-sub">Pass the device...</p>
     <button class="menu-btn" onclick="game.unlockTurn()">READY</button>
 </div>
 
-<div id="deck-builder-screen" class="overlay hidden" style="background-color: #f4ecd8; justify-content: flex-start; padding-top: 30px; overflow-y: hidden; transition: background-color 0.5s;">
+<div id="deck-builder-screen" class="overlay hidden menu-motion" style="background-color: #f4ecd8; justify-content: flex-start; padding-top: 30px; overflow-y: hidden;">
     
     <button id="btn-saito-goma" class="goma-toggle-btn" onclick="game.toggleGomaMode()" aria-label="Saito Goma">
         
@@ -832,7 +855,7 @@
 
     <div style="display: flex; gap: 10px; width: 90%; max-width: 400px; padding-bottom: 20px; margin-top: auto;">
         <button id="btn-save-deck" class="menu-btn deck-controls" style="flex: 2;" onclick="game.saveAndCloseDeck()">SAVE & EQUIP</button>
-        <button id="btn-cancel-deck" class="menu-btn secondary deck-controls" style="flex: 1;" onclick="game.closeDeckBuilder()">CANCEL</button>
+        <button id="btn-cancel-deck" class="menu-btn secondary deck-controls" data-back style="flex: 1;" onclick="game.closeDeckBuilder()">CANCEL</button>
         
         <button id="btn-execute-goma" class="menu-btn goma-controls" style="flex: 1; background-color: #c0392b; color: white; border-color: #78281f; position: relative; overflow: hidden;" onclick="game.executeSaitoGoma()">
             <div class="goma-action-fire fire-container hidden-fire">
@@ -861,7 +884,7 @@
 <canvas id="vfx-canvas"></canvas>
 
 <div id="hit-flash"></div>
-<script src="script.js?v10000163"></script>
+<script src="script.js?v10000165"></script>
 
 </body>
 </html>

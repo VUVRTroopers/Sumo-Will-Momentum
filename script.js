@@ -5444,12 +5444,26 @@ const game = {
 		return fallback;
 	},
 
-	// Every move a player can pick, in the order the controls show them.
-	// Local versus is an exhibition between two people on one device: it never earns
-	// badges, stats, play-style EXP, streaks, records or loot. Check this before
-	// recording anything a match produces.
+	// Local versus is an exhibition between two people on one device, and the first-visit
+	// tutorial bout is practice: neither earns badges, stats, play-style EXP, streaks,
+	// records or loot. Check this before recording anything a match produces.
 	recordsProgress: function() {
-		return this.mode !== 'local';
+		return this.mode !== 'local' && !this.isTutorialBout();
+	},
+
+	// The whole first-visit tutorial bout: the scripted lesson (isTutorial is true while
+	// it runs) and the free play that follows it until the bout ends.
+	isTutorialBout: function() {
+		return this.mode === 'cpu' && this.cpuDiff === 'tutorial';
+	},
+
+	// The hands-on steps of the scripted lesson, and the one button each step asks for.
+	// Every other step is text: tap the box to read on.
+	TUTORIAL_ACTIONS: { 4: 'btn-build', 6: 'atk-1', 10: 'btn-h_block', 11: 'btn-h_block', 13: 'atk-2' },
+
+	// The button the lesson is waiting for right now (null on a text step or outside the lesson).
+	tutorialTargetId: function() {
+		return this.isTutorial ? (this.TUTORIAL_ACTIONS[this.tutorialStep] || null) : null;
 	},
 
 	// Will left after passing a balance check: 1, plus 1 per Hassotobi gold tap, never more
@@ -5465,6 +5479,7 @@ const game = {
 		return Number.isFinite(d) ? Math.max(0, Math.min(5, Math.floor(d))) : 0;
 	},
 
+	// Every move a player can pick, in the order the controls show them.
 	getMoveSet: function(pNum) {
 		return ['build', ...this.getAttackLoadout(pNum), 'h_block', 'l_block'];
 	},
@@ -6496,8 +6511,7 @@ const game = {
 				</div>
 
 			</div> <div style="flex: 0 0 auto; text-align: center; padding: 15px; background: rgba(0,0,0,0.02); border-top: 1px solid rgba(0,0,0,0.05);">
-				<button class="menu-btn" onclick="game.backToTitle()" 
-					style="padding: 12px 40px; border: 2px solid var(--ink-color); background: var(--accent-red); color: #fff; font-family: var(--font-title); font-size: 1rem; cursor: pointer; border-radius: 4px; box-shadow: 0 4px 10px rgba(0,0,0,0.2);">
+				<button class="menu-btn secondary" data-back onclick="game.backToTitle()" style="margin: 0;">
 					RETURN TO MENU
 				</button>
 			</div>
@@ -7715,6 +7729,8 @@ const game = {
     },
 
 	initMatch: function(p2Label) {
+        // A new bout: timers still running from an earlier bout check this and stop.
+        this.boutId = (this.boutId || 0) + 1;
         this.hideOverlays();
 		this.updateWindBalance();
 		this.sessionStats = { s_b: 0, s_a: 0, s_d: 0, t_b: 0, t_a: 0, t_d: 0 };
@@ -7792,12 +7808,7 @@ const game = {
         
         const p1Name = document.querySelector('.p1-name');
         const p2Name = document.getElementById('p2-name-label');
-        
-        // --- CINEMATIC INTERCEPTION (CLEANED) ---
-        if (this.isTutorial) {
-            this.playCinematicIntro();
-            return; 
-        }
+        p2Name.style.color = ''; // a San'yaku opponent's gold name must not carry over
         
         if (this.mode === 'online') {
             localStorage.setItem('sumo_rage_quit_guard', net.opponentHosho || 0); // Plant Token to punish player if exiting match prematurely
@@ -7878,6 +7889,12 @@ const game = {
                 <div class="match-start-english">Match Start</div>
             </div>
         `;
+
+        // The tutorial opens with its cinematic, which then starts the lesson.
+        if (this.isTutorial) {
+            this.playCinematicIntro();
+            return;
+        }
         
         // Reset Avatars first
         this.resetAvatars(true);
@@ -7904,9 +7921,14 @@ const game = {
         }
     },
     
-    updateTutorial: function() {
+    // Show the lesson's current step. rerender deals the hand and controls afresh (start of
+    // the lesson and after each exchange); reading on through text steps only moves the locks.
+    updateTutorial: function(rerender = true) {
+		if (!this.isTutorial) return;
 		const skipBtn = document.getElementById('skip-tutorial-btn');
 		if (skipBtn) skipBtn.classList.remove('hidden'); 
+		// The lesson hands control back to Player 1 between exchanges.
+		this.turnPhase = 1;
 
 		const overlay = document.getElementById('tutorial-overlay');
 		const text = document.getElementById('tutorial-text');
@@ -7943,7 +7965,7 @@ const game = {
 				arrow.style.display = 'none'; 
 				break;
 			case 5:
-				text.innerHTML = "So we have begun!<br><br>You built Momentum, but your opponent played an <strong>Kimarite Card</strong> and struck you! You lost Will, but you are still in it! 残った <em>Nokotta!</em>";
+				text.innerHTML = "So we have begun!<br><br>You built Momentum, but your opponent played a <strong>Kimarite Card</strong> and struck you! You lost Will, but you are still in it! 残った <em>Nokotta!</em>";
 				arrow.style.display = 'block';
 				break;
 			case 6:
@@ -7965,7 +7987,7 @@ const game = {
 				arrow.style.display = 'block';
 				break;
 			case 10:
-				text.innerHTML = "With Momentum depleted, let's defend. Perhaps your oppponent is winding up for a High Kimarite.<br><br>Play your <strong>High Block</strong> card!";
+				text.innerHTML = "With Momentum depleted, let's defend. Perhaps your opponent is winding up for a High Kimarite.<br><br>Play your <strong>High Block</strong> card!";
 				arrow.style.display = 'none';
 				break;
 			case 11:
@@ -7988,21 +8010,78 @@ const game = {
 				text.innerHTML = "Remember in Sumo and in Life:<br>礼に始まり、礼に終わる<br><em>It begins with courtesy and ends with courtesy.</em> ❁";
 				arrow.style.display = 'block';
 				break;
+			case 16:
+				text.innerHTML = "The rest of this bout is yours. Finish it your way!<br><br>Or press <strong>Skip Tutorial</strong> at any time to head to the main menu.";
+				arrow.style.display = 'block';
+				break;
 			default:
-				overlay.classList.add('hidden');
-				this.isTutorial = false; 
-				this.renderControls(1);
+				// End of the lesson: the bout carries on as an ordinary turn for Player 1.
+				this.endTutorialUI();
+				if (skipBtn) skipBtn.classList.remove('hidden'); // still the way out until the bout ends
+				this.startTurn(1);
 				return;
 		}
 		
-		this.renderControls(1);
+		if (rerender) this.renderControls(1);
+		else this.applyTutorialLocks();
+		this.positionTutorialBox();
 	},
     
     nextTutorialStep: function() {
-		if (!this.isTutorial) return;
-		if ([4, 6, 10, 11, 13].includes(this.tutorialStep)) return; 
+		if (!this.isTutorial || this.tutorialTargetId()) return; // a hands-on step waits for its card
 		this.tutorialStep++;
-		this.updateTutorial();
+		this.updateTutorial(false);
+	},
+
+	// Dim and lock every control except the one the lesson is asking for. Locked buttons are
+	// disabled too, so the keyboard and gamepad shortcuts can't play them either.
+	applyTutorialLocks: function() {
+		const controlsContainer = document.getElementById('controls');
+		if (!controlsContainer || !this.isTutorial) return;
+		const targetId = this.tutorialTargetId();
+		controlsContainer.querySelectorAll('.card-btn').forEach(btn => {
+			// Remember whether the button was usable as rendered, before any lesson lock.
+			if (btn.dataset.baseDisabled === undefined) btn.dataset.baseDisabled = btn.disabled ? '1' : '0';
+			const isTarget = btn.id === targetId;
+			btn.classList.toggle('pulse-ui', isTarget);
+			btn.style.pointerEvents = isTarget ? 'auto' : 'none';
+			btn.style.opacity = isTarget ? '1' : '0.3';
+			btn.disabled = isTarget ? btn.dataset.baseDisabled === '1' : true;
+		});
+	},
+
+	// Keep the lesson's text box clear of the player's hand and buttons: top-left when there
+	// is room above them, otherwise top-right under the Skip button.
+	positionTutorialBox: function() {
+		if (!this._tutorialResizeBound) {
+			this._tutorialResizeBound = true;
+			window.addEventListener('resize', () => { if (this.isTutorial) this.positionTutorialBox(); });
+		}
+		const box = document.getElementById('tutorial-overlay');
+		if (!box || box.classList.contains('hidden')) return;
+		box.classList.remove('tutorial-right');
+		const parts = ['activity-card-container', 'controls-layout']
+			.map(id => document.getElementById(id))
+			.filter(el => el && el.offsetParent !== null)
+			.map(el => el.getBoundingClientRect())
+			.filter(r => r.width > 0 && r.height > 0);
+		if (!parts.length) return;
+		const b = box.getBoundingClientRect();
+		const hits = parts.some(r => r.left < b.right && r.right > b.left && r.top < b.bottom + 8 && r.bottom > b.top);
+		if (hits && window.innerWidth > 600) box.classList.add('tutorial-right');
+	},
+
+	// Clear everything the lesson puts on screen (box, highlights, step state).
+	endTutorialUI: function() {
+		this.isTutorial = false;
+		this.isCinematicActive = false;
+		const overlay = document.getElementById('tutorial-overlay');
+		if (overlay) overlay.classList.add('hidden');
+		const hpBar = document.getElementById('p1-hp-bar');
+		if (hpBar && hpBar.parentElement) hpBar.parentElement.classList.remove('pulse-ui');
+		const momTrack = document.getElementById('p1-mom-track');
+		if (momTrack) momTrack.classList.remove('pulse-ui');
+		document.querySelectorAll('#controls .card-btn.pulse-ui').forEach(btn => btn.classList.remove('pulse-ui'));
 	},
 
 	hideOverlays: function() {
@@ -8106,6 +8185,8 @@ const game = {
 	},
 
 	startTurn: async function(playerNum) {
+		if (this.mode === 'menu') return; // the bout was left while this turn was queued
+		const bout = this.boutId;
 		this.turnCyclesCount = 0;
 		this.turnDrawCount = 0
 		const activePlayer = playerNum === 1 ? this.p1 : this.p2;
@@ -8134,6 +8215,7 @@ const game = {
 			
 			// Optional: Pause for 400ms so the user processes the tragedy before the UI unlocks
 			await new Promise(resolve => setTimeout(resolve, 400));
+			if (bout !== this.boutId) return;
 		}
 
 		// --- FIX: ONLINE OVERRIDE ---
@@ -8186,9 +8268,11 @@ const game = {
 				// The AI plays its card phase, digs with discards if nothing in hand can pay
 				// for a move, and only picks moves it can pay for. 'stall' means it is stuck.
 				this.p2.move = await this.getCPUMove();
+				if (bout !== this.boutId) return;
 				if (this.p2.move === 'stall') {
 					debugLog("[CPU Soft Lock] No playable cards and no discards left. Hesitating.");
 					await new Promise(resolve => setTimeout(resolve, 1800)); // same pause a stuck player gets
+					if (bout !== this.boutId) return;
 				}
 			}
 			
@@ -8222,6 +8306,7 @@ const game = {
 					});
 
 					await new Promise(resolve => setTimeout(resolve, 500)); 
+					if (bout !== this.boutId) return;
 
 					const spentCard = this.p2.hand.splice(cardIndex, 1)[0];
 					if (!this.p2.discardPile) this.p2.discardPile = [];
@@ -8422,33 +8507,8 @@ const game = {
 		const oppAnimateMode = animateMode === 'full' ? 'full' : 'none';
 		this.renderActivityCards(oppNum, oppAnimateMode, oppPan, true);
 
-		// --- THE FIX: ON-RAILS TUTORIAL UI LOCKS (Single Clean Block) ---
-		if (this.isTutorial) {
-			const controlsContainer = document.getElementById('controls');
-			if (controlsContainer) {
-				// Dim and disable all buttons by default
-				const allBtns = controlsContainer.querySelectorAll('.card-btn');
-				allBtns.forEach(btn => {
-					btn.style.pointerEvents = 'none';
-					btn.style.opacity = '0.3';
-				});
-				
-				let targetId = null;
-				if (this.tutorialStep === 4) targetId = 'btn-build';
-				if (this.tutorialStep === 6) targetId = 'atk-1'; // Oshidashi (High Attack)
-				if (this.tutorialStep === 10 || this.tutorialStep === 11) targetId = 'btn-h_block'; // High Block
-				if (this.tutorialStep === 13) targetId = 'atk-2'; // Uwatenage (High Attack)
-				
-				if (targetId) {
-					const targetBtn = document.getElementById(targetId);
-					if (targetBtn) {
-						targetBtn.style.pointerEvents = 'auto';
-						targetBtn.style.opacity = '1';
-						targetBtn.classList.add('pulse-ui'); 
-					}
-				}
-			}
-		}
+		// On-rails tutorial: only the button the lesson asks for can be played.
+		if (this.isTutorial) this.applyTutorialLocks();
 
 		// --- THE FIX: DYNAMIC POSITIONING LOGIC AT THE END ---
 		// By placing this here, the UI has completely finished generating 
@@ -8524,6 +8584,10 @@ const game = {
 		
 		const selectedBtn = document.getElementById(btnId);
 
+		// The tutorial lesson only takes the move it asked for, from Player 1
+		// (a shortcut key must not play a dimmed button).
+		if (this.isTutorial && (pNum !== 1 || btnId !== this.tutorialTargetId())) return;
+
 		// Prevent double-firing if the animation is already playing
 		if (selectedBtn && selectedBtn.classList.contains('vanish-slow')) return;
 
@@ -8594,7 +8658,9 @@ const game = {
 		}
 
 		// --- DELAY SUBMISSION TO LET THE ANIMATION PLAY ---
+		const bout = this.boutId;
 		setTimeout(() => {
+			if (bout !== this.boutId) return; // the bout was left (Skip Tutorial / exit) meanwhile
 			
 			// --- SPEND THE CARD AND DRAW ---
 			if (p.hand && cardIndex !== -1) {
@@ -10398,6 +10464,8 @@ const game = {
 	},
 
 	resolveTurn: function() {
+		if (this.mode === 'menu') return;
+		this.combatBout = this.boutId; // finalizeTurnResolution checks the bout is still on
 		this.turnPhase = 3; 
 		document.getElementById('controls').innerHTML = '';
 		
@@ -11442,6 +11510,8 @@ const game = {
     
     // --- NEW FUNCTION: FINALIZE TURN
     finalizeTurnResolution: function(d1, d2, p1Perfect, p2Perfect, p1Atk, p2Atk, m1, m2, p1MoveKey, p2MoveKey, log) {
+		// The exchange's animations outlive the bout if the player left mid-exchange.
+		if (this.mode === 'menu' || this.combatBout !== this.boutId) return;
 		const getHoldCount = (pNum, type) => {
 			const p = pNum === 1 ? this.p1 : this.p2;
 			const isLocal = (this.mode !== 'online') || (typeof net !== 'undefined' && net.side === 'host' ? pNum === 1 : pNum === 2);
@@ -13158,7 +13228,11 @@ const game = {
     },
 
 	endGame: function() {
+		if (this.mode === 'menu') return; // the bout was left before it finished
 		// --- 1. INITIALIZATION & STATE CAPTURE ---
+		const isTutorialBout = this.isTutorialBout();
+		const skipTutorialBtn = document.getElementById('skip-tutorial-btn');
+		if (skipTutorialBtn) skipTutorialBtn.classList.add('hidden'); // the results screen has its own way out
 		let justRebirthed = false;
 		let retiredStage = 0;
 		let retiredExp = 0;
@@ -13232,6 +13306,10 @@ const game = {
 			}
 			document.getElementById('p1-rikishi').classList.add('win-anim');
 			p1Wins = true;
+		}
+
+		if (isTutorialBout) {
+			res = (p1Wins ? "A FIRST VICTORY!" : "A LESSON LEARNED!") + `<br><span style="font-size:0.7em; letter-spacing:2px; opacity:0.8;">TUTORIAL COMPLETE</span>`;
 		}
 		
 		if (p1Wins) { gyoji.showGunbai('p1'); } else if (p2Wins) { gyoji.showGunbai('p2'); }
@@ -13623,7 +13701,14 @@ const game = {
 				};
 			}
 
-			if (this.mode === 'cpu') {
+			if (isTutorialBout) {
+				// The tutorial bout leads to the main menu: there is nothing to rematch.
+				btn.innerText = "CONTINUE";
+				btn.onclick = () => {
+					this.abortPromotionCeremony();
+					this.playCinematicExit(() => game.exitToMenu(), cinematicContext);
+				};
+			} else if (this.mode === 'cpu') {
 				if (this.career.activeBasho) {
 					const day = this.career.activeBasho.wins + this.career.activeBasho.losses + 1;
 					btn.innerText = `NEXT BOUT (Day ${day})`;
@@ -13667,7 +13752,7 @@ const game = {
 			document.getElementById('post-match-overlay').classList.remove('hidden');
 
 			// Looting System
-			const isQualifyingMatch = iWon && (this.mode === 'cpu' || (this.mode === 'online' && net && (!net.matchRules || !net.matchRules.isCasual)));
+			const isQualifyingMatch = iWon && this.recordsProgress() && (this.mode === 'cpu' || (this.mode === 'online' && net && (!net.matchRules || !net.matchRules.isCasual)));
 			if (isQualifyingMatch && typeof this.processLoot === 'function') {
 				this.processLoot(this.matchStats.rounds, this.history || []);
 				if (this.pendingMatchLoot && this.pendingMatchLoot.length > 0) {
@@ -14543,6 +14628,8 @@ const game = {
 	},
 
     rematch: function() {
+        // The tutorial bout is never replayed from its results screen.
+        if (this.isTutorialBout()) { this.exitToMenu(); return; }
         const stage = document.getElementById('promotion-stage');
         if (stage) stage.innerHTML = '';
         
@@ -14624,25 +14711,9 @@ const game = {
 		// 1. Permanently mark as visited so they don't see it again on reload
 		localStorage.setItem('sumo_has_visited', 'true');
 		
-		// 2. Reset Tutorial state
-		this.isTutorial = false;
+		// 2. Clean up the tutorial's own UI (exitToMenu also stops the bout itself)
+		this.endTutorialUI();
 		this.tutorialStep = 0;
-		this.isCinematicActive = false;
-		
-		// 3. Hide the skip button
-		const skipBtn = document.getElementById('skip-tutorial-btn');
-		if (skipBtn) skipBtn.classList.add('hidden');
-		
-		const hpTrack = document.getElementById('p1-hp-bar').parentElement;
-		const momTrack = document.getElementById('p1-mom-track');
-		
-		// Stop pulsing any UI elements
-		hpTrack.classList.remove('pulse-ui');
-		momTrack.classList.remove('pulse-ui');
-		
-		// 4. Clean up any tutorial-specific UI artifacts
-		const overlay = document.getElementById('tutorial-overlay');
-		if (overlay) overlay.classList.add('hidden');
 		
 		const controls = document.getElementById('controls');
 		if (controls) controls.innerHTML = '';
@@ -14655,13 +14726,21 @@ const game = {
 		if (oppCards) oppCards.innerHTML = '';
 		// ----------------------------------------
 		
-		// 5. Bail to main menu
+		// 3. Bail to main menu
 		this.exitToMenu();
 		
-		console.log("Tutorial skipped by user. Returning to stable.");
+		debugLog("Tutorial skipped by user. Returning to the main menu.");
 	},
 
     exitToMenu: function() {
+		// Leaving ends the bout: turn timers still running from it check this and stop.
+		this.boutId = (this.boutId || 0) + 1;
+		if (this.isTutorial || this.isTutorialBout()) {
+			this.endTutorialUI();
+			this.tutorialStep = 0;
+		}
+		// (A balance check still running finishes on its own; its result is ignored.)
+
 		const stage = document.getElementById('promotion-stage');
 		if (stage) stage.innerHTML = '';
 		
@@ -17698,13 +17777,7 @@ const net = {
 				const hostName = data.players[data.hostUID] ? data.players[data.hostUID].name : "Unknown Host";
 
 				const tourneyCard = document.createElement('div');
-				tourneyCard.style.cssText = `
-					background: #fff; border: 2px solid var(--gold); border-radius: 6px; padding: 12px; 
-					display: flex; justify-content: space-between; align-items: center; cursor: pointer;
-					transition: transform 0.1s, box-shadow 0.1s;
-				`;
-				tourneyCard.onmouseover = () => { tourneyCard.style.transform = 'translateY(-2px)'; tourneyCard.style.boxShadow = '0 4px 8px rgba(0,0,0,0.1)'; };
-				tourneyCard.onmouseout = () => { tourneyCard.style.transform = 'translateY(0)'; tourneyCard.style.boxShadow = 'none'; };
+				tourneyCard.className = 'basho-card';
 				
 				tourneyCard.onclick = () => {
 					if (typeof sound !== 'undefined') sound.play('click');
@@ -18981,6 +19054,33 @@ window.onload = () => game.init();
 // Off for players. Turn on in the browser console with:
 //   localStorage.setItem('sumo_debug', '1')
 game.isDebug = isDebugMode;
+
+// Escape: step back out of the menu on top, exactly as pressing its Back / Cancel button.
+// Only buttons marked data-back (and the kimarite picker's Cancel) are ever pressed.
+window.addEventListener('keydown', (e) => {
+	if (e.key !== 'Escape' || e.repeat) return;
+
+	const picker = document.querySelector('.tech-overlay');
+	if (picker) {
+		const cancel = picker.querySelector('.menu-btn.secondary');
+		if (cancel) { e.preventDefault(); cancel.click(); }
+		return;
+	}
+
+	// A screen counts as "on top" when it is what sits at its own centre.
+	const onTop = (btn) => {
+		if (!btn.getClientRects().length || btn.closest('.hidden')) return false;
+		const screen = btn.closest('.overlay');
+		if (!screen) return false;
+		const r = screen.getBoundingClientRect();
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return !!hit && screen.contains(hit);
+	};
+	const backs = Array.from(document.querySelectorAll('[data-back]')).filter(onTop);
+	if (!backs.length) return;
+	e.preventDefault();
+	backs[backs.length - 1].click();
+});
 
 // P on the results screen previews a random promotion ceremony (visual only).
 window.addEventListener('keydown', (e) => {

@@ -2860,11 +2860,12 @@ body.fast-mode #controls.cascade-active .card-btn {
 
 /* TUTORIAL UI */
 /* --- SKIP TUTORIAL BUTTON --- */
+/* Top-right corner of the arena: clear of the HUD, the battle log and both hands. */
 .skip-btn {
-    position: fixed;
-    bottom: 25px;
-    right: 25px;
-    z-index: 9999; /* Ensure it stays above cinematic overlays */
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 101; /* above the tutorial box */
     background: rgba(255, 255, 255, 0.9);
     border: 2px solid var(--ink-color);
     color: var(--ink-color);
@@ -2957,7 +2958,7 @@ body.fast-mode #controls.cascade-active .card-btn {
 
 #tutorial-overlay {
     position: absolute;
-    top: 65px; 
+    top: 12px; 
     left: 10px;
     transform: none;
     width: 300px;
@@ -2977,6 +2978,18 @@ body.fast-mode #controls.cascade-active .card-btn {
     pointer-events: auto;
     cursor: pointer;
     transition: opacity 0.3s;
+}
+
+/* Not enough room above the player's hand (short screens): sit under the Skip button. */
+#tutorial-overlay.tutorial-right {
+    left: auto;
+    right: 12px;
+    top: 64px;
+}
+
+/* Phones: the box is nearly full width, so it starts below the Skip button. */
+@media (max-width: 600px) {
+    #tutorial-overlay { top: 58px; }
 }
 
 #tutorial-arrow {
@@ -3061,7 +3074,7 @@ body.fast-mode #controls.cascade-active .card-btn {
     z-index: 2000 !important;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     text-align: center;
-    transition: opacity 0.3s;
+    transition: opacity 0.3s var(--menu-ease, ease);
 }
 .hidden { opacity: 0 !important; pointer-events: none !important; }
 
@@ -3741,12 +3754,14 @@ body.game-over-active #controls {
 .title-content {
     position: relative;
     z-index: 10;
-    padding: 20px;
-    background: rgba(244, 241, 234, 0.6);
-    backdrop-filter: blur(2px);
-    border-radius: 20px;
-    box-shadow: 0 10px 40px rgba(0,0,0,0.05);
-    border: 1px solid rgba(255,255,255,0.5);
+    padding: 24px 28px;
+    background: rgba(244, 241, 234, 0.66);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    border-radius: 18px;
+    box-shadow: 0 1px 0 rgba(255,255,255,0.6) inset, 0 24px 60px -24px rgba(20, 14, 10, 0.45);
+    border: 1px solid rgba(255,255,255,0.55);
+    transition: translate 0.5s var(--menu-ease, ease), scale 0.5s var(--menu-ease, ease);
 }
 
 .title-hero { 
@@ -3785,23 +3800,35 @@ body.game-over-active #controls {
 
 .menu-btn {
     background: var(--ink-color); color: #fff;
-    border: none; padding: 16px 40px; margin: 10px;
-    font-size: 1.1rem; letter-spacing: 2px;
+    /* Filled and outlined buttons share one border width, so they line up at one height. */
+    border: 2px solid var(--ink-color); border-radius: 3px;
+    padding: 14px 38px; margin: 10px;
+    font-size: 1.05rem; letter-spacing: 3px;
     cursor: pointer; min-width: 260px;
     font-family: var(--font-title); font-weight: 700;
-    transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+    transition: transform 0.2s var(--menu-ease, ease), box-shadow 0.2s ease,
+                background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
     position: relative;
     overflow: hidden;
-    box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    box-shadow: 0 6px 14px -8px rgba(20, 14, 10, 0.55);
     /* ADDED: Prevent button from being squashed in flex containers */
     flex-shrink: 0;
 }
 .menu-btn::after {
     content: ''; position: absolute; top: 0; left: 0; width: 0%; height: 100%;
-    background: rgba(255,255,255,0.1); transition: 0.3s;
+    background: rgba(255,255,255,0.1); transition: width 0.3s ease;
+    pointer-events: none;
 }
-.menu-btn:hover { transform: translateY(-3px); box-shadow: 0 8px 15px rgba(0,0,0,0.2); }
+.menu-btn:hover { transform: translateY(-2px); box-shadow: 0 12px 20px -10px rgba(20, 14, 10, 0.6); }
 .menu-btn:hover::after { width: 100%; }
+.menu-btn:active { transform: translateY(0) scale(0.98); transition-duration: 0.06s; }
+.menu-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.menu-btn:disabled,
+.menu-btn:disabled:hover {
+    opacity: 0.5; cursor: not-allowed;
+    transform: none; box-shadow: none;
+}
+.menu-btn:disabled::after { width: 0%; }
 
 .menu-btn.secondary { 
     background: transparent; 
@@ -3812,6 +3839,15 @@ body.game-over-active #controls {
 .menu-btn.secondary:hover { 
     background: var(--ink-color); 
     color: white; 
+}
+/* The results screen sits on the dimmed dark arena: ink-colored text would vanish there. */
+#post-match-overlay .menu-btn.secondary {
+    color: #f4ecd8;
+    border-color: rgba(244, 236, 216, 0.75);
+}
+#post-match-overlay .menu-btn.secondary:hover {
+    background: #f4ecd8;
+    color: var(--ink-color);
 }
 
 .sub-text { 
@@ -3840,10 +3876,10 @@ body.game-over-active #controls {
     max-width: 280px; 
     margin: 15px auto 0 auto; /* 15px gap below the buttons */
     
-    background: rgba(0, 0, 0, 0.4); /* Subtle background to blend with overlay */
-    border-top: 1px solid rgba(184, 134, 11, 0.3);
-    border-radius: 4px;
-    padding: 8px 10px 6px 10px;
+    background: rgba(255, 252, 245, 0.62);
+    border: 1px solid rgba(184, 134, 11, 0.28);
+    border-radius: 8px;
+    padding: 9px 22px 8px 22px;
     box-sizing: border-box;
     pointer-events: none;
 }
@@ -3854,7 +3890,7 @@ body.game-over-active #controls {
     right: 2px;
     background: none;
     border: none;
-    color: rgba(255,255,255,0.3);
+    color: rgba(44, 44, 44, 0.4);
     font-size: 12px;
     cursor: pointer;
     padding: 5px;
@@ -3873,7 +3909,7 @@ body.game-over-active #controls {
 
 #main-menu-tip-text {
     font-family: 'Quicksand', sans-serif;
-    color: #000;
+    color: #3a3128;
     font-size: 11px !important; /* Tiny but crisp */
     line-height: 1.2;
     min-height: 24px;
@@ -4284,23 +4320,6 @@ body.game-over-active #controls {
         justify-content: center; /* Keep buttons centered vertically */
         padding-top: 0; /* Remove top padding forcing scroll */
     }
-    #online-menu h2 {
-        font-size: 1.5rem !important; /* Smaller title on mobile */
-        margin-top: 0;
-        margin-bottom: 10px;
-    }
-    
-    /* THE FIX: Selectors now target the actual new menu IDs! */
-    #online-main, #online-invite-screen, #online-waiting-invite, #online-searching {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 8px; /* Tighter grouping, handles spacing naturally */
-        width: 100%;
-    }
-    #online-menu .menu-btn {
-        margin: 4px; /* Tighter button margins */
-    }
 }
 
 /* Updated Player UID Display - Bottom Center */
@@ -4310,18 +4329,19 @@ body.game-over-active #controls {
     left: 60%; /* Move starting point to middle of screen */
     transform: translateX(-50%); /* Pull it back by half its own width to perfectly center */
     
-    color: #888;
+    color: rgba(255, 255, 255, 0.78);
     font-family: var(--font-ui), monospace;
-    font-size: 0.5rem;
-    font-style: italic;
+    font-size: 0.6rem;
+    font-weight: 700;
+    letter-spacing: 0.5px;
     cursor: pointer;
     z-index: 3000;
     
     /* Updated transition to include transform */
-    transition: color 0.2s, transform 0.1s, background 0.2s;
-    background: rgba(0, 0, 0, 0.4);
-    padding: 4px 8px;
-    border-radius: 4px;
+    transition: color 0.2s, transform 0.1s, background 0.2s, opacity 0.3s;
+    background: rgba(0, 0, 0, 0.38);
+    padding: 4px 10px;
+    border-radius: 999px;
     white-space: nowrap; /* Prevents UID from wrapping if the screen gets narrow */
 }
 
@@ -6050,16 +6070,9 @@ body.hit-stop * {
 
 /* --- CAMPAIGN SCREEN (The Dojo Wall) --- */
 #campaign-screen {
-    background-color: #1a1a1a; /* Dark background to make wood pop */
-    background-image: 
-        radial-gradient(circle at center, rgba(44, 44, 44, 0.8) 0%, #000 100%),
-        url('https://www.transparenttextures.com/patterns/dark-wood.png'); /* Optional texture */
+    background-color: var(--menu-paper);
+    background-image: var(--menu-paper-bg);
     padding: 20px;
-}
-
-#campaign-screen .title-hero {
-    color: #f4ecd8;
-    text-shadow: 0 4px 10px rgba(0,0,0,0.5);
 }
 
 #campaign-screen .subtitle {
@@ -8430,4 +8443,665 @@ body.fast-mode .gyoji-wrapper.gyoji-exit { animation-duration: 0.15s !important;
 	body {
 		zoom: 0.75;
 	}
+}
+
+/* =========================================================
+   MENU SYSTEM
+   One look for every menu: screens, headers, buttons, panels,
+   form fields and dialogs, and the moves between them.
+   Pages opt in with classes (menu-screen, menu-motion, menu-modal ...);
+   anything without them keeps its own look.
+   ========================================================= */
+:root {
+    --menu-paper: #f4ecd8;
+    --menu-card: #fffaf0;
+    --menu-wood: #4a3728;
+    --menu-line: rgba(74, 55, 40, 0.16);
+    --menu-line-strong: rgba(74, 55, 40, 0.34);
+    --menu-red: #8b1a1a;
+    --menu-gold-text: #8a6a12;
+    --menu-radius: 10px;
+    --menu-shadow: 0 1px 2px rgba(44, 30, 20, 0.06), 0 10px 26px -14px rgba(44, 30, 20, 0.35);
+    --menu-shadow-lift: 0 2px 6px rgba(20, 14, 10, 0.12), 0 30px 70px -24px rgba(20, 14, 10, 0.6);
+    --menu-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --menu-paper-bg:
+        radial-gradient(ellipse at 50% -10%, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0) 60%),
+        radial-gradient(ellipse at 50% 115%, rgba(74, 55, 40, 0.13), rgba(74, 55, 40, 0) 55%),
+        url('https://www.transparenttextures.com/patterns/handmade-paper.png');
+}
+
+/* --- Screens --- */
+.overlay.menu-screen {
+    background-color: var(--menu-paper);
+    background-image: var(--menu-paper-bg);
+    padding: 32px 20px;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+}
+/* Centred when the content fits; when it is taller than the screen it starts at the top
+   and scrolls (plain centring would push the top out of reach). */
+.overlay.menu-screen,
+.overlay.menu-dark-screen { justify-content: flex-start; }
+.overlay.menu-screen > :first-child,
+.overlay.menu-dark-screen > :first-child { margin-top: auto; }
+.overlay.menu-screen > :last-child,
+.overlay.menu-dark-screen > :last-child { margin-bottom: auto; }
+.overlay.menu-dark-screen {
+    background-color: #141210;
+    background-image:
+        radial-gradient(ellipse at 50% 30%, rgba(212, 175, 55, 0.12), rgba(0, 0, 0, 0) 60%),
+        radial-gradient(circle at center, rgba(44, 44, 44, 0.85) 0%, #000 100%);
+    padding: 32px 20px;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+}
+
+/* A screen's content, centred when it fits and scrollable from the top when it does not. */
+.menu-column {
+    margin: auto;
+    width: 100%;
+    max-width: 420px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+.menu-column.wide { max-width: 640px; }
+.menu-column.xwide { max-width: 980px; }
+
+/* --- Screen headers --- */
+.screen-title {
+    font-family: var(--font-title);
+    font-weight: 900;
+    font-size: 2.4rem;
+    line-height: 1.1;
+    letter-spacing: 8px;
+    padding-left: 8px; /* balances the space letter-spacing leaves after the last letter */
+    margin: 0;
+    color: var(--ink-color);
+    text-transform: uppercase;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+.screen-title.on-dark {
+    color: var(--gold);
+    text-shadow: 0 4px 14px rgba(0, 0, 0, 0.8);
+}
+.screen-kanji {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    margin-top: 8px;
+    font-family: var(--font-kanji);
+    font-size: 1rem;
+    line-height: 1;
+    color: #a0781e;
+}
+.screen-kanji span { letter-spacing: 8px; margin-right: -8px; }
+.screen-kanji::before,
+.screen-kanji::after {
+    content: '';
+    width: 40px;
+    height: 1px;
+    background: linear-gradient(90deg, rgba(160, 120, 30, 0), rgba(160, 120, 30, 0.75));
+}
+.screen-kanji::after { transform: scaleX(-1); }
+.screen-kanji.on-dark { color: var(--gold); }
+.screen-sub {
+    font-family: var(--font-ui);
+    font-weight: 700;
+    font-size: 0.74rem;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: var(--menu-wood);
+    opacity: 0.78;
+    margin: 14px 0 22px;
+    line-height: 1.5;
+}
+.screen-sub.on-dark { color: #f4ecd8; }
+
+/* --- Button layouts and kinds --- */
+.menu-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    width: 100%;
+    max-width: 320px;
+    margin: 0 auto;
+}
+.menu-stack > .menu-btn { margin: 0; min-width: 0; width: 100%; padding-left: 14px; padding-right: 14px; }
+.menu-stack > [data-back] { margin-top: 6px; }
+.menu-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+}
+.menu-row > .menu-btn { margin: 0; min-width: 200px; }
+
+.menu-btn.accent { background: var(--menu-red); border-color: var(--menu-red); color: #fff; }
+.menu-btn.accent:hover { background: #a32222; border-color: #a32222; }
+.menu-btn.gold { background: transparent; border-color: var(--gold); color: var(--menu-gold-text); box-shadow: none; }
+.menu-btn.gold:hover { background: var(--gold); color: var(--ink-color); }
+.menu-btn.gilded { background: var(--gold); border-color: var(--gold); color: var(--ink-color); }
+.menu-btn.gilded:hover { background: #e2c254; border-color: #e2c254; }
+.menu-btn.success { background: #2e7d4f; border-color: #2e7d4f; color: #fff; }
+.menu-btn.success:hover { background: #359159; border-color: #359159; }
+.menu-btn.danger { background: transparent; border-color: #c0392b; color: #c0392b; box-shadow: none; }
+.menu-btn.danger:hover { background: #c0392b; color: #fff; }
+.menu-btn.on-dark { background: transparent; border-color: rgba(244, 236, 216, 0.75); color: #f4ecd8; box-shadow: none; }
+.menu-btn.on-dark:hover { background: #f4ecd8; border-color: #f4ecd8; color: var(--ink-color); }
+
+/* --- Panels --- */
+.menu-panel {
+    width: 100%;
+    background: var(--menu-card);
+    border: 1px solid var(--menu-line);
+    border-radius: var(--menu-radius);
+    box-shadow: var(--menu-shadow);
+    padding: 16px 18px;
+    text-align: left;
+    font-family: var(--font-ui);
+    color: var(--ink-color);
+}
+.menu-panel-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    margin: 0 0 12px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--menu-line);
+    font-family: var(--font-title);
+    font-weight: 700;
+    font-size: 0.95rem;
+    letter-spacing: 2px;
+    color: var(--ink-color);
+}
+.menu-note {
+    margin-top: 12px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    font-style: italic;
+    color: var(--menu-red);
+}
+.menu-empty {
+    text-align: center;
+    color: #8a7d70;
+    font-style: italic;
+    margin: 30px 0;
+}
+.menu-status {
+    font-family: var(--font-ui);
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--ink-color);
+    margin: 26px 0 26px;
+}
+
+/* --- Form fields --- */
+.menu-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 7px 0;
+    cursor: pointer;
+    font-size: 0.92rem;
+    line-height: 1.35;
+    text-align: left;
+}
+.menu-check input[type="checkbox"] {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    margin: 1px 0 0;
+    accent-color: var(--ink-color);
+    cursor: pointer;
+}
+.menu-check .hint { display: block; font-weight: 500; font-size: 0.8rem; color: #7a6a5a; }
+.menu-check.blitz strong { color: #c0392b; }
+.menu-check.equalize strong { color: #27ae60; }
+.menu-field {
+    display: block;
+    margin-top: 12px;
+    font-family: var(--font-ui);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--menu-wood);
+    text-align: left;
+}
+.menu-field:first-of-type { margin-top: 0; }
+.menu-input,
+.menu-select {
+    display: block;
+    width: 100%;
+    margin-top: 6px;
+    padding: 10px 12px;
+    font-family: var(--font-ui);
+    font-weight: 700;
+    font-size: 0.95rem;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--ink-color);
+    background-color: #fff;
+    border: 1px solid var(--menu-line-strong);
+    border-radius: 6px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.menu-input::placeholder { color: #a99b8b; font-weight: 600; }
+.menu-input:focus,
+.menu-select:focus {
+    outline: none;
+    border-color: var(--gold);
+    box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.25);
+}
+.menu-input.code { color: var(--accent-red); letter-spacing: 1px; }
+.menu-input.centered { text-align: center; }
+.menu-select {
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+    padding-right: 34px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%234a3728' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+}
+.menu-inline-field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 8px;
+    font-family: var(--font-ui);
+    font-size: 0.85rem;
+    font-weight: 700;
+}
+.menu-inline-field .menu-select { width: auto; min-width: 150px; margin-top: 0; }
+
+/* --- Dialogs --- */
+.overlay.menu-modal {
+    background: rgba(20, 14, 10, 0.6);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    padding: 20px;
+}
+.menu-modal-card {
+    position: relative;
+    margin: auto;
+    width: 100%;
+    max-width: 380px;
+    background-color: var(--menu-card);
+    background-image: url('https://www.transparenttextures.com/patterns/handmade-paper.png');
+    border: 1px solid rgba(212, 175, 55, 0.5);
+    border-radius: 14px;
+    box-shadow: var(--menu-shadow-lift);
+    padding: 26px 24px 22px;
+    text-align: left;
+    font-family: var(--font-ui);
+    color: var(--ink-color);
+    transition: translate 0.4s var(--menu-ease), scale 0.4s var(--menu-ease);
+}
+.menu-modal-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 24px; right: 24px;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background: linear-gradient(90deg, rgba(212, 175, 55, 0), var(--gold), rgba(212, 175, 55, 0));
+}
+.menu-modal-title {
+    margin: 0 0 18px;
+    font-family: var(--font-title);
+    font-weight: 900;
+    font-size: 1.2rem;
+    letter-spacing: 4px;
+    text-align: center;
+    color: var(--ink-color);
+}
+.menu-actions { display: flex; gap: 10px; margin-top: 20px; }
+.menu-actions > .menu-btn {
+    flex: 1;
+    margin: 0;
+    min-width: 0;
+    padding: 12px 10px;
+    font-size: 0.95rem;
+    letter-spacing: 2px;
+}
+.menu-close {
+    position: absolute;
+    top: 12px; right: 12px;
+    z-index: 2;
+    width: 34px; height: 34px;
+    border-radius: 50%;
+    border: 1px solid var(--menu-line);
+    background: rgba(255, 255, 255, 0.7);
+    color: var(--ink-color);
+    font-size: 0.95rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.15s ease, transform 0.15s ease;
+}
+.menu-close:hover { background: #fff; transform: scale(1.06); }
+.menu-close:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+/* =========================================
+   MENU MOTION
+   Leaving screens fade a beat later than arriving ones, so the
+   arena never flashes through between two menus. Arriving screens
+   settle from slightly larger; dialogs rise into place.
+   ========================================= */
+.overlay.menu-motion,
+.overlay.menu-modal {
+    transition: opacity 0.32s var(--menu-ease), scale 0.45s var(--menu-ease);
+}
+.overlay.menu-motion.hidden {
+    scale: 1.02;
+    transition: opacity 0.24s ease 0.06s, scale 0.3s ease 0.06s;
+}
+.overlay.menu-modal.hidden {
+    transition: opacity 0.2s ease;
+}
+.overlay.menu-modal.hidden .menu-modal-card {
+    translate: 0 14px;
+    scale: 0.97;
+}
+#title-screen.hidden .title-content {
+    translate: 0 10px;
+    scale: 0.985;
+}
+
+/* The deck builder also fades its colour when Saito Goma lights up. */
+#deck-builder-screen.menu-motion {
+    transition: opacity 0.32s var(--menu-ease), scale 0.45s var(--menu-ease), background-color 0.5s ease;
+}
+#deck-builder-screen.menu-motion.hidden {
+    transition: opacity 0.24s ease 0.06s, scale 0.3s ease 0.06s, background-color 0.5s ease;
+}
+
+/* Nothing inside a hidden screen can be clicked (some children asked for pointer events back). */
+.overlay.hidden * { pointer-events: none !important; }
+
+/* Online Dojo steps (they swap in place) and the kimarite picker. */
+@keyframes menu-step-in {
+    from { opacity: 0; translate: 0 10px; }
+    to { opacity: 1; translate: 0 0; }
+}
+@keyframes menu-pop-in {
+    from { opacity: 0; translate: 0 14px; scale: 0.96; }
+    to { opacity: 1; translate: 0 0; scale: 1; }
+}
+.online-panel { animation: menu-step-in 0.35s var(--menu-ease); }
+.tech-overlay-content { animation: menu-pop-in 0.32s var(--menu-ease); }
+
+@media (prefers-reduced-motion: reduce) {
+    .overlay.menu-motion,
+    .overlay.menu-motion.hidden,
+    .overlay.menu-modal,
+    .overlay.menu-modal.hidden { transition: opacity 0.2s ease; scale: none; }
+    .overlay.menu-modal.hidden .menu-modal-card,
+    #title-screen.hidden .title-content { translate: none; scale: none; }
+    .online-panel,
+    .tech-overlay-content { animation: none; }
+    .menu-btn,
+    .menu-btn:hover,
+    .menu-btn:active { transform: none; }
+}
+
+/* =========================================
+   SCREEN BY SCREEN
+   ========================================= */
+
+/* Title: on phones the buttons stack, and the panel sits in the middle. */
+#title-screen .title-content { margin: auto; }
+@media (max-width: 600px) {
+    .title-content > .menu-btn {
+        display: block;
+        width: 100%;
+        max-width: 320px;
+        margin: 10px auto;
+    }
+}
+
+/* The ID only shows where it is used: the title screen and the Online Dojo,
+   and steps aside for any screen or dialog opened over them. */
+.uid-tag { opacity: 0; pointer-events: none; }
+#title-screen:not(.hidden) ~ .uid-tag,
+#online-menu:not(.hidden) ~ .uid-tag { opacity: 1; pointer-events: auto; }
+.overlay:not(#title-screen):not(#online-menu):not(.hidden) ~ .uid-tag { opacity: 0; pointer-events: none; }
+
+/* The Stable shortcut belongs to the title screen (and the results screen, where it slides in
+   after a promotion). Any other screen or dialog on top hides it; on the deck builder it
+   would also sit on the Saito Goma button. */
+.overlay:not(#title-screen):not(#post-match-overlay):not(.hidden) ~ #global-heya-btn {
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+/* Banzuke header */
+#campaign-screen .campaign-title { margin-top: 6px; }
+#campaign-screen .screen-sub { margin: 12px 0 18px; }
+
+/* Stable: a hidden tab leaves no gap in the drawer row. */
+.stable-tabs .tab-btn.hidden { display: none; }
+#stable-screen .screen-title { font-size: 2.2rem; }
+#stable-screen .screen-kanji { margin-bottom: 6px; }
+
+/* Deck builder: a card's count stays on one line ("2 / 2"), and on phones the action
+   buttons sit above the Saito Goma button in the corner instead of on top of it. */
+.draft-controls span { white-space: nowrap; }
+@media (max-width: 600px) {
+    #deck-builder-screen.overlay { padding-bottom: 72px; }
+}
+
+/* Prepare Rikishi */
+#build-screen .screen-sub { margin: 10px 0 18px; }
+#build-vs-text { color: var(--accent-red); opacity: 1; margin-bottom: 0; }
+#build-vs-text.hidden { display: none; }
+.custom-build-container {
+    background: var(--menu-card);
+    border: 1px solid var(--menu-line);
+    border-radius: 14px;
+    box-shadow: var(--menu-shadow);
+}
+
+/* Online Dojo */
+.online-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+}
+.online-panel .menu-panel { margin-bottom: 20px; }
+#online-menu .screen-sub { margin-bottom: 18px; }
+
+/* Tournaments */
+.basho-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 220px;
+    max-height: 46vh;
+    overflow-y: auto;
+    margin: 20px 0;
+    padding: 12px;
+    background: rgba(255, 250, 240, 0.7);
+}
+.basho-list .basho-card { border-left-color: var(--gold); }
+
+/* The dialogs' optional rows take no room while they are off. */
+#host-basho-cpu-settings.hidden,
+#host-basho-code-container.hidden,
+#join-basho-code-container.hidden { display: none; }
+#host-basho-code-container .menu-input,
+#join-basho-code-container .menu-input { margin-top: 10px; }
+.menu-checks { margin-top: 10px; }
+
+/* Tournament lobby */
+.lobby-title {
+    color: var(--menu-red);
+    letter-spacing: 4px;
+    padding-left: 4px;
+    text-transform: none;
+    font-size: 2.2rem;
+}
+.lobby-grid {
+    display: grid;
+    grid-template-columns: minmax(250px, 1fr) minmax(290px, 1.6fr);
+    gap: 18px;
+    width: 100%;
+    align-items: start;
+}
+#basho-host-settings { transition: opacity 0.2s ease; }
+#lobby-player-count {
+    font-family: var(--font-ui);
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: var(--menu-red);
+    letter-spacing: 0;
+}
+#basho-player-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 320px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+.lobby-actions { margin-top: 26px; }
+#btn-start-basho.hidden { display: none; }
+@media (max-width: 700px) {
+    .lobby-grid { grid-template-columns: 1fr; }
+}
+
+/* Tournament results */
+.results-board {
+    width: 100%;
+    padding: 18px;
+    border-radius: 14px;
+    background: rgba(244, 236, 216, 0.06);
+    border: 1px solid rgba(212, 175, 55, 0.35);
+    box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.35);
+}
+#basho-standings-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 12px;
+    align-content: start;
+    text-align: left;
+}
+#host-post-basho-controls,
+#client-post-basho-exit { margin-top: 26px; }
+#host-post-basho-controls.hidden,
+#client-post-basho-exit.hidden { display: none; }
+
+/* Rules: a scroll of paper over the dimmed screen, with its own close button. */
+.rules-card {
+    max-width: 640px;
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: 30px 0 0;
+}
+.rules-card .screen-title { font-size: 1.7rem; letter-spacing: 6px; padding: 0 44px 0 50px; text-align: center; }
+.rules-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin-top: 16px;
+    padding: 4px 30px 10px;
+    font-size: 0.95rem;
+    line-height: 1.6;
+    color: #2f2a24;
+}
+.rules-body h3 { letter-spacing: 2px; margin: 18px 0 8px; font-family: var(--font-title); }
+.rules-divider { border: 0; border-top: 1px solid var(--menu-line); margin: 20px 0; }
+.rules-footer {
+    flex: 0 0 auto;
+    text-align: center;
+    padding: 14px 20px 18px;
+    border-top: 1px solid var(--menu-line);
+}
+.rules-footer .menu-btn { margin: 0; }
+
+/* Local versus hand-off */
+#turn-overlay .screen-title { font-size: 2rem; letter-spacing: 6px; }
+#turn-overlay .screen-sub { margin-bottom: 26px; }
+
+/* Waiting for the online opponent's loadout */
+#online-waiting-loadout .screen-sub { color: var(--accent-red); opacity: 1; }
+
+/* Practice results */
+.practice-card { max-width: 460px; text-align: center; padding: 30px 28px 26px; }
+.practice-card .menu-modal-title { color: var(--menu-red); font-size: 1.6rem; letter-spacing: 3px; margin-bottom: 0; }
+.practice-stats {
+    display: flex;
+    justify-content: space-around;
+    background: rgba(74, 55, 40, 0.06);
+    border: 1px solid var(--menu-line);
+    padding: 16px;
+    border-radius: 10px;
+    margin: 20px 0;
+}
+.practice-stat-label { font-size: 0.72rem; letter-spacing: 1.5px; color: #6b5d50; font-weight: 700; }
+.practice-card .menu-btn { width: 100%; margin: 0; }
+
+/* Kimarite picker (built by the Stable) */
+.tech-overlay { background: rgba(20, 14, 10, 0.6); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.tech-overlay-content {
+    background-color: var(--menu-card);
+    border: 1px solid rgba(212, 175, 55, 0.5);
+    border-radius: 14px;
+    box-shadow: var(--menu-shadow-lift);
+    padding: 24px 20px 20px;
+    font-family: var(--font-ui);
+}
+.tech-overlay-content h3 {
+    margin: 0 0 4px;
+    font-family: var(--font-title);
+    font-weight: 900;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+}
+.tech-pool-card { border-color: var(--menu-line); border-radius: 10px; }
+
+/* Challenge received (online invite) */
+.invite-toast {
+    position: fixed;
+    top: 18px;
+    left: 50%;
+    translate: -50% 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 280px;
+    padding: 16px 22px 18px;
+    background: rgba(26, 22, 18, 0.96);
+    color: #fff;
+    border: 1px solid rgba(212, 175, 55, 0.7);
+    border-radius: 12px;
+    box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.6);
+    font-family: var(--font-ui);
+    transition: opacity 0.3s var(--menu-ease), translate 0.4s var(--menu-ease);
+}
+.invite-toast.hidden { translate: -50% -16px; }
+.invite-toast-icon { font-size: 1.5rem; margin-bottom: 4px; }
+.invite-toast-kicker { font-size: 0.72rem; font-weight: 700; letter-spacing: 2px; color: var(--gold); margin-bottom: 4px; }
+.invite-toast-name { font-weight: 700; font-size: 1.05rem; margin-bottom: 14px; }
+.invite-toast-actions { display: flex; gap: 10px; }
+.invite-toast-actions .menu-btn { margin: 0; min-width: 0; padding: 8px 18px; font-size: 0.85rem; letter-spacing: 2px; }
+.invite-toast-actions .menu-btn:not(.on-dark) { background: var(--gold); border-color: var(--gold); color: var(--ink-color); }
+
+/* Phones */
+@media (max-width: 600px) {
+    .overlay.menu-screen,
+    .overlay.menu-dark-screen { padding: 28px 16px; }
+    .screen-title { font-size: 2rem; letter-spacing: 6px; padding-left: 6px; }
+    .lobby-title { font-size: 1.8rem; letter-spacing: 3px; }
+    .menu-row > .menu-btn { min-width: 0; flex: 1 1 150px; padding-left: 12px; padding-right: 12px; letter-spacing: 2px; }
+    .rules-card .screen-title { font-size: 1.4rem; letter-spacing: 4px; }
+    .rules-body { padding: 4px 20px 10px; }
 }
