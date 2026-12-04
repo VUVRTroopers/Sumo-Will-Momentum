@@ -2860,11 +2860,12 @@ body.fast-mode #controls.cascade-active .card-btn {
 
 /* TUTORIAL UI */
 /* --- SKIP TUTORIAL BUTTON --- */
+/* Top-right corner of the arena: clear of the HUD, the battle log and both hands. */
 .skip-btn {
-    position: fixed;
-    bottom: 25px;
-    right: 25px;
-    z-index: 9999; /* Ensure it stays above cinematic overlays */
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 101; /* above the tutorial box */
     background: rgba(255, 255, 255, 0.9);
     border: 2px solid var(--ink-color);
     color: var(--ink-color);
@@ -2957,7 +2958,7 @@ body.fast-mode #controls.cascade-active .card-btn {
 
 #tutorial-overlay {
     position: absolute;
-    top: 65px; 
+    top: 12px; 
     left: 10px;
     transform: none;
     width: 300px;
@@ -2977,6 +2978,18 @@ body.fast-mode #controls.cascade-active .card-btn {
     pointer-events: auto;
     cursor: pointer;
     transition: opacity 0.3s;
+}
+
+/* Not enough room above the player's hand (short screens): sit under the Skip button. */
+#tutorial-overlay.tutorial-right {
+    left: auto;
+    right: 12px;
+    top: 64px;
+}
+
+/* Phones: the box is nearly full width, so it starts below the Skip button. */
+@media (max-width: 600px) {
+    #tutorial-overlay { top: 58px; }
 }
 
 #tutorial-arrow {
@@ -3812,6 +3825,15 @@ body.game-over-active #controls {
 .menu-btn.secondary:hover { 
     background: var(--ink-color); 
     color: white; 
+}
+/* The results screen sits on the dimmed dark arena: ink-colored text would vanish there. */
+#post-match-overlay .menu-btn.secondary {
+    color: #f4ecd8;
+    border-color: rgba(244, 236, 216, 0.75);
+}
+#post-match-overlay .menu-btn.secondary:hover {
+    background: #f4ecd8;
+    color: var(--ink-color);
 }
 
 .sub-text { 

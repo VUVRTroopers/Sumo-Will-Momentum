@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <link rel="stylesheet" href="styles.css?1000000163">
+    <link rel="stylesheet" href="styles.css?1000000164">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     
@@ -48,10 +48,6 @@
     </div>
 </div>
 <div id="gyoji-layer"></div>
-
-<button id="skip-tutorial-btn" class="skip-btn hidden" onclick="game.skipTutorial()">
-    SKIP TUTORIAL <span>▶▶</span>
-</button>
 
 <div id="achievement-overlay" class="hidden">
     <div id="ach-icon" style="font-size: 2.5rem;">🏆</div>
@@ -127,6 +123,10 @@
                 <div id="p2-badge" class="move-badge p2">Block</div>
             </div>
         </div>
+
+        <button id="skip-tutorial-btn" class="skip-btn hidden" onclick="game.skipTutorial()">
+            SKIP TUTORIAL <span>▶▶</span>
+        </button>
 
         <div id="tutorial-overlay" class="hidden" onclick="game.nextTutorialStep()">
             <div id="tutorial-text">Welcome to Sumo.</div>
@@ -861,7 +861,7 @@
 <canvas id="vfx-canvas"></canvas>
 
 <div id="hit-flash"></div>
-<script src="script.js?v10000163"></script>
+<script src="script.js?v10000164"></script>
 
 </body>
 </html>
