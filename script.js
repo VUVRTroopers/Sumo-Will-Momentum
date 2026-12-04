@@ -2005,6 +2005,12 @@ auth.onAuthStateChanged(user => {
             net.listenForInvites();
         }
 
+        // 3. Remove any open lobby this account left behind (a crash or a closed tab
+        // can skip the usual clean-up), so nobody tries to join it.
+        if (typeof net !== 'undefined' && net.cleanupMyStaleLobbies) {
+            net.cleanupMyStaleLobbies();
+        }
+
     } else {
         window.currentUserUID = null;
         console.log("Disconnected from Cloud. Attempting anonymous login...");
@@ -5439,6 +5445,19 @@ const game = {
 	},
 
 	// Every move a player can pick, in the order the controls show them.
+	// Local versus is an exhibition between two people on one device: it never earns
+	// badges, stats, play-style EXP, streaks, records or loot. Check this before
+	// recording anything a match produces.
+	recordsProgress: function() {
+		return this.mode !== 'local';
+	},
+
+	// Will left after passing a balance check: 1, plus 1 per Hassotobi gold tap, never more
+	// than the Will the wrestler started the bout with.
+	balanceSurvivorWill: function(p, goldHits) {
+		return Math.max(1, Math.min(p.maxHp || 1, 1 + (goldHits || 0)));
+	},
+
 	// The CPU's rank as a division index, 0 (Jonokuchi) to 5 (Makuuchi). cpuDiff can be
 	// 'tutorial' or come from a tournament's settings; anything that isn't a rank counts as 0.
 	cpuTier: function() {
@@ -5960,7 +5979,7 @@ const game = {
     },
     
 	unlockAchievement: function(key) {
-        if (this.isTutorial) return; 
+        if (this.isTutorial || !this.recordsProgress()) return; 
 
         // 1. CRITICAL FIX: Check if we already have this achievement FIRST.
         // If we do, stop immediately. Do not mark as unseen.
@@ -6118,9 +6137,10 @@ const game = {
 		const s = this.career.stats || {};
 		const qp = this.career.quickPlay || {};
 
-		// --- THE FIX: Robust Aggregation that catches ALL old and new keys ---
-		let totalMatches = (qp.local?.played || 0) + (qp.online?.played || 0);
-		let totalWins = (qp.local?.wins || 0) + (qp.online?.wins || 0);
+		// CPU and online bouts only: local versus never counts (older saves may still
+		// hold local tallies in qp.local; they are kept but ignored).
+		let totalMatches = (qp.online?.played || 0);
+		let totalWins = (qp.online?.wins || 0);
 
 		Object.keys(qp).forEach(k => {
 			if (k.startsWith('cpu_') || k.startsWith('div_')) {
@@ -6414,7 +6434,6 @@ const game = {
 						
 						<div style="margin-top: 15px; background: rgba(255,255,255,0.4); border: 1px solid rgba(0,0,0,0.1); border-radius: 8px; padding: 10px;">
 							<table style="width: 100%; font-size: 0.85rem; border-collapse: collapse;">
-								<tr style="border-bottom: 1px dashed rgba(0,0,0,0.1);"><td style="padding:4px 0;">Local Matches</td><td align="right"><b>${qp.local.wins}</b> / ${qp.local.played}</td></tr>
 								<tr><td style="padding:4px 0;">Online Matches</td><td align="right"><b>${qp.online.wins}</b> / ${qp.online.played}</td></tr>
 							</table>
 						</div>
@@ -8164,54 +8183,23 @@ const game = {
 				else if (this.tutorialStep === 13) this.p2.move = 'l_block'; 
 				else this.p2.move = 'build';
 			} else {
-				// --- CPU SOFT LOCK CHECK ---
-				// Before the AI thinks, check if the CPU is physically capable of moving!
-				let isStarved = false;
-				if (!cpuCanDiscard || this.p2.bankedCycles <= 0) {
-					// 1. Reconstruct the CPU's full potential move set
-					const fullDeck = this.getMoveSet(2);
-
-					// 2. Check if ANY card in hand can power ANY move it can afford
-					const isAnyMovePlayable = fullDeck.some(k => {
-						const m = MOVES[k];
-						if (!m || this.p2.mom < m.cost) return false;
-						
-						let req = '';
-						if (m.type.includes('atk')) req = m.type.includes('high') ? 'h_attack' : 'l_attack';
-						else if (m.type.includes('def')) req = m.type.includes('high') ? 'h_block' : 'l_block';
-						else if (m.type.includes('util')) req = 'build';
-
-						return this.p2.hand && this.p2.hand.some(card => card.type === req);
-					});
-
-					if (!isAnyMovePlayable) isStarved = true;
-				}
-
-				if (isStarved) {
-					console.warn("[CPU Soft Lock] CPU has no playable cards and no discards! Forcing Stall.");
-					this.p2.move = 'stall';
-					// Add a dramatic pause for the UI
-					await new Promise(resolve => setTimeout(resolve, 1800));
-				} else {
-					// If not starved, let the Grandmaster AI choose a move
-					this.p2.move = await this.getCPUMove();
+				// The AI plays its card phase, digs with discards if nothing in hand can pay
+				// for a move, and only picks moves it can pay for. 'stall' means it is stuck.
+				this.p2.move = await this.getCPUMove();
+				if (this.p2.move === 'stall') {
+					debugLog("[CPU Soft Lock] No playable cards and no discards left. Hesitating.");
+					await new Promise(resolve => setTimeout(resolve, 1800)); // same pause a stuck player gets
 				}
 			}
 			
-			// Only pay for the move if the CPU didn't stall!
-			// THE FIX: Removed `cpuCanDiscard` and `bankedCycles > 0` constraints here. 
-			// The CPU MUST physically animate playing a card to attack, even if Nekodamashi is active!
+			// Pay for the move with a card, by the same rule as the player: the matching
+			// common card, then a wild. (The tutorial's scripted moves are free if needed.)
 			if (this.p2.move !== 'stall' && this.p2.hand) {
-				const moveObj = MOVES[this.p2.move];
-				let reqCard = 'build';
-				if (moveObj && moveObj.type.includes('atk')) reqCard = moveObj.type.includes('high') ? 'h_attack' : 'l_attack';
-				else if (moveObj && moveObj.type.includes('def')) reqCard = moveObj.type.includes('high') ? 'h_block' : 'l_block';
+				let cardIndex = this.findPayingCard(this.p2, this.p2.move);
 
-				let cardIndex = this.p2.hand.findIndex(c => c.type === reqCard);
-
-				if (cardIndex === -1) {
-					const commons = ['build', 'h_attack', 'l_attack', 'h_block', 'l_block'];
-					cardIndex = this.p2.hand.findIndex(c => commons.includes(c.type));
+				if (cardIndex === -1 && !this.isTutorial) {
+					console.warn(`[CPU] No card pays for ${this.p2.move}; hesitating instead.`);
+					this.p2.move = 'stall';
 				}
 
 				if (cardIndex !== -1) {
@@ -8238,11 +8226,7 @@ const game = {
 					const spentCard = this.p2.hand.splice(cardIndex, 1)[0];
 					if (!this.p2.discardPile) this.p2.discardPile = [];
 					this.p2.discardPile.push(spentCard);
-					
-					// Only deduct a cycle if the CPU was actually allowed to use one
-					if (cpuCanDiscard && this.p2.bankedCycles > 0) {
-						this.p2.bankedCycles--;
-					}
+					// Playing a card is not a discard: the banked discards stay.
 					
 					if (typeof this.drawCards === 'function' && this.p2.hand.length < 5) {
 						this.drawCards(2, 1);
@@ -8777,8 +8761,10 @@ const game = {
 					else if (rarity === 'legendary') legPool.push(key);
 				}
 
-				// Generate between 0 and 49 extra cards (Total deck size 15 to 64)
-				const extraCards = Math.floor(Math.random() * ((max - 15) + 1));
+				// Extra cards on top of the 15 basics grow with rank: a Jonokuchi deck is
+				// 15-20 cards, a Makuuchi deck 35-64 (the most a player's deck can hold).
+				const extraRange = [[0, 5], [3, 10], [6, 16], [10, 24], [15, 34], [20, max - 15]][tier];
+				const extraCards = extraRange[0] + Math.floor(Math.random() * (extraRange[1] - extraRange[0] + 1));
 				
 				for(let i = 0; i < extraCards; i++) {
 					let rarityRoll = Math.random();
@@ -10893,7 +10879,7 @@ const game = {
 
         // Style stats follow this device's player (host/P1, or the online guest).
         const localMove = isHost ? m1 : m2;
-        if (localMove.name === "Build Momentum") {
+        if (localMove.name === "Build Momentum" && this.recordsProgress()) {
             this.stats.total_build_actions = (this.stats.total_build_actions || 0) + 1;
             if (this.stats.total_build_actions >= 20) this.unlockAchievement('shiko');
         }
@@ -11464,7 +11450,7 @@ const game = {
 		};
 
 		this.p1.hp = Math.max(0, this.p1.hp - d1);
-		if (d1 > 0) this.stats.total_damage_taken = (this.stats.total_damage_taken || 0) + d1;
+		if (d1 > 0 && this.recordsProgress()) this.stats.total_damage_taken = (this.stats.total_damage_taken || 0) + d1;
 		this.p2.hp = Math.max(0, this.p2.hp - d2);
 
 		// --- ACHIEVEMENTS THAT HAD NO UNLOCK CHECK (Shini-tai, Henka) ---
@@ -11913,7 +11899,7 @@ const game = {
             }
             
             if (passed) {
-				if (isMe) {
+				if (isMe && this.recordsProgress()) {
                     this.stats.balance_checks_passed = (this.stats.balance_checks_passed || 0) + 1;
                     const b = this.stats.balance_checks_passed;
                     
@@ -11928,20 +11914,22 @@ const game = {
                 if (playerNum === 1) this.matchStats.p1BalanceChecksSurvived = (this.matchStats.p1BalanceChecksSurvived || 0) + 1;
                 if (playerNum === 2) this.matchStats.p2BalanceChecksSurvived = (this.matchStats.p2BalanceChecksSurvived || 0) + 1;
 
-                if (hasGoldUpgrade && goldHits > 0) {
-					// THE FIX: Updated text for human player!
-					log += `<br><span style="color:#ffd700; text-shadow: 0 0 5px rgba(255,215,0,0.5);">HASSOTOBI! (+${goldHits} BONUS HP)</span>`;
-					const p = playerNum === 1 ? this.p1 : this.p2;
-						if (isMe && p.hp === 1) {
+                const survivor = playerNum === 1 ? this.p1 : this.p2;
+                const survivorWill = this.balanceSurvivorWill(survivor, goldHits);
+                const bonusWill = survivorWill - 1;
+
+                if (hasGoldUpgrade && bonusWill > 0) {
+					log += `<br><span style="color:#ffd700; text-shadow: 0 0 5px rgba(255,215,0,0.5);">HASSOTOBI! (+${bonusWill} BONUS HP)</span>`;
+						if (isMe && survivor.hp === 1) {
 							this.unlockAchievement('tobiuo');
 						}
 				} else {
 					log += `<br><span style="color:var(--gold)">P${playerNum} CLINGS TO THE EDGE!</span>`;
 				}
                 
-                // Subtracting goldHits from the pending damage heals the player natively
-                if (playerNum === 1) d1 = this.p1.hp - (1 + goldHits); 
-                if (playerNum === 2) d2 = this.p2.hp - (1 + goldHits);
+                // Setting the pending damage so the wrestler ends on survivorWill
+                if (playerNum === 1) d1 = this.p1.hp - survivorWill; 
+                if (playerNum === 2) d2 = this.p2.hp - survivorWill;
                 
                 targetEl.classList.add('anim-recover');
                 attackerEl.classList.add('anim-struggle-rebound');
@@ -12267,15 +12255,17 @@ const game = {
                 if (playerNum === 1) this.matchStats.p1BalanceChecksSurvived = (this.matchStats.p1BalanceChecksSurvived || 0) + 1;
                 if (playerNum === 2) this.matchStats.p2BalanceChecksSurvived = (this.matchStats.p2BalanceChecksSurvived || 0) + 1;
 
-                if (hasGoldUpgrade && goldHits > 0) {
-					// THE FIX: Updated text for CPU player!
-					log += `<br><span style="color:#ffd700; text-shadow: 0 0 5px rgba(255,215,0,0.5);">CPU HASSOTOBI! (+${goldHits} BONUS HP)</span>`;
+                const survivorWill = this.balanceSurvivorWill(playerNum === 1 ? this.p1 : this.p2, goldHits);
+                const bonusWill = survivorWill - 1;
+
+                if (hasGoldUpgrade && bonusWill > 0) {
+					log += `<br><span style="color:#ffd700; text-shadow: 0 0 5px rgba(255,215,0,0.5);">CPU HASSOTOBI! (+${bonusWill} BONUS HP)</span>`;
 				} else {
 					log += `<br><span style="color:var(--gold)">CPU CLINGS TO THE EDGE!</span>`;
 				}
                 
-                if (playerNum === 1) d1 = this.p1.hp - (1 + goldHits); 
-                if (playerNum === 2) d2 = this.p2.hp - (1 + goldHits);
+                if (playerNum === 1) d1 = this.p1.hp - survivorWill; 
+                if (playerNum === 2) d2 = this.p2.hp - survivorWill;
                 
                 targetEl.classList.add('anim-recover');
                 attackerEl.classList.add('anim-struggle-rebound');
@@ -12334,14 +12324,16 @@ const game = {
         attackerEl.classList.remove('anim-struggle-push'); 
         
         if (passed) {
-            if (goldHits > 0) {
-                log += `<br><span style="color:#ffd700; text-shadow: 0 0 5px rgba(255,215,0,0.5);">OPPONENT HASSOTOBI! (+${goldHits} BONUS HP)</span>`;
+            const survivorWill = this.balanceSurvivorWill(oppNum === 1 ? this.p1 : this.p2, goldHits);
+            const bonusWill = survivorWill - 1;
+            if (bonusWill > 0) {
+                log += `<br><span style="color:#ffd700; text-shadow: 0 0 5px rgba(255,215,0,0.5);">OPPONENT HASSOTOBI! (+${bonusWill} BONUS HP)</span>`;
             } else {
                 log += `<br><span style="color:var(--gold)">OPPONENT PASSED BALANCE CHECK!</span>`;
             }
             
-            if (oppNum === 1) d1 = this.p1.hp - (1 + goldHits); 
-            if (oppNum === 2) d2 = this.p2.hp - (1 + goldHits);
+            if (oppNum === 1) d1 = this.p1.hp - survivorWill; 
+            if (oppNum === 2) d2 = this.p2.hp - survivorWill;
             
             targetEl.classList.add('anim-recover');
             attackerEl.classList.add('anim-struggle-rebound'); // Show attacker bouncing off
@@ -13250,7 +13242,7 @@ const game = {
 		const myFinalMove = isHost ? this.matchStats.finalP1Move : this.matchStats.finalP2Move;
 
 		// Achievements & Kimarite Recording
-		if (iWon && !this.isTutorial) {
+		if (iWon && !this.isTutorial && this.recordsProgress()) {
 			const attackMoves = ['strike', 'sweep', 'thrust', 'throw'];
 			if (attackMoves.includes(myFinalMove)) {
 				if (!this.stats.finishing_moves) this.stats.finishing_moves = [];
@@ -13289,7 +13281,7 @@ const game = {
 			}
 		}
 		
-		this.stats.total_matches++;
+		if (this.recordsProgress()) this.stats.total_matches++;
 		if (this.stats.total_matches >= 5) this.unlockAchievement('zambara');
 		if (this.matchStats.rounds >= 15) this.unlockAchievement('mizu_iri');
 		if (iWon && this.matchStats.roundsAtOneHP >= 3) this.unlockAchievement('dohyo_giwa');
@@ -13313,7 +13305,7 @@ const game = {
 			}
 		}
 		
-		if (!this.isTutorial) this.updateMatchStats(p1Wins, p2Wins);
+		if (!this.isTutorial && this.recordsProgress()) this.updateMatchStats(p1Wins, p2Wins);
 		const isDraw = !p1Wins && !p2Wins;
 		
 		if (this.mode === 'local' && !isDraw) {
@@ -13689,10 +13681,10 @@ const game = {
 				const unlockedMoveKey = unlockMap[this.career.unlockedDiv] || 'strike';
 				this.playPromotionCeremony(this.DIVISIONS[this.career.unlockedDiv].name, this.DIVISIONS[this.career.unlockedDiv].kanji, unlockedMoveKey, isFirstTimePromotion, isPerfectClear);
 			}
-			// Yokozuna keeps the rank: only after a Makuuchi basho (not after a
-			// lower-division basho following a relegation).
-			if (this.career.highestPerfectDiv === 5 && finishedBashoDiv === 5 && res.includes('Retained') && !justPromoted) {
-				this.playPromotionCeremony("Yokozuna", "横綱", "utchari", isFirstYokozuna, isPerfectClear);
+			// The Yokozuna ceremony plays once: at the end of the Makuuchi basho where the
+			// player first earns the rank (a perfect record). Later bashos don't replay it.
+			if (isFirstYokozuna && finishedBashoDiv === 5) {
+				this.playPromotionCeremony("Yokozuna", "横綱", "utchari", true, isPerfectClear);
 			}
 		}, popupDelay);
 	},
@@ -14720,12 +14712,8 @@ const game = {
 
 		const isDraw = !p1Wins && !p2Wins;
 
-		// 2. UPDATE PLAY COUNTS & WIN STREAKS
-		if (this.mode === 'local') {
-			this.career.quickPlay.local.played++;
-			if (p1Wins) this.career.quickPlay.local.wins++;
-		}
-		else if (this.mode === 'cpu') {
+		// 2. UPDATE PLAY COUNTS & WIN STREAKS (local versus never reaches here)
+		if (this.mode === 'cpu') {
 			// THE FIX: Standardize tracking key to 'div_X' so it aligns with your initialization
 			const key = `div_${this.cpuDiff}`;
 			if (!this.career.quickPlay[key]) {
@@ -15110,16 +15098,20 @@ const game = {
 		for (let i = 0; i < rawOutputs.length; i++) {
 			const action = actionMap[i];
 			const isSealed = (cpuData.disabledMoves || []).includes(action.id);
+			const isPaid = !cpuData.playable || cpuData.playable.has(action.id);
 			
-			if (action.id !== undefined && cpuData.momentum >= action.cost && !isSealed) {
+			if (action.id !== undefined && cpuData.momentum >= action.cost && !isSealed && isPaid) {
 				validActions.push({ ...action, qValue: rawOutputs[i] });
 			} else {
 				wasMasked = true;
 			}
 		}
 
-		// Failsafe
-		if (validActions.length === 0) return { id: 'build', index: 0, wasMasked: true };
+		// Failsafe (getCPUMove only asks when at least one move is playable)
+		if (validActions.length === 0) {
+			const fallback = cpuData.playable && cpuData.playable.size ? [...cpuData.playable][0] : 'build';
+			return { id: fallback, index: 0, wasMasked: true };
+		}
 
 		// 2. Calculate Softmax Probabilities
 		// We subtract the max Q-value for mathematical stability so `Math.exp` doesn't blow up
@@ -15282,6 +15274,30 @@ const game = {
 			}
 		} // <-- End of the while loop
 
+		// --- MAKE SURE THERE IS A CARD TO PLAY ---
+		// Like a player, a CPU with nothing it can pay for spends its discards digging for
+		// one: draw/redraw cards first, then Waki (more discards), then plain cards. It
+		// never throws away a seal piece. With no discards left it hesitates.
+		const playableMoves = () => new Set(this.getMoveSet(2).filter(k => this.canPlayMove(p2, k)));
+		let playable = playableMoves();
+		let digs = 0;
+		while (playable.size === 0 && p2.hand && p2.hand.length > 0 && !(p2.cyclePenalty > 0) && (p2.bankedCycles || 0) > 0 && digs < 6) {
+			const seal = ['a_gyo', 'un_gyo'];
+			const isHold = (c) => ((this.RESOURCE_CARDS[c.type] || {}).desc || '').includes('Hold:');
+			let idx = -1;
+			for (const t of ['osoji', 'chankonabe', 'waki_ga_katai']) {
+				idx = p2.hand.findIndex(c => c.type === t);
+				if (idx !== -1) break;
+			}
+			if (idx === -1) idx = p2.hand.findIndex(c => !seal.includes(c.type) && !isHold(c));
+			if (idx === -1) idx = p2.hand.findIndex(c => !seal.includes(c.type));
+			if (idx === -1) break; // only seal pieces left: keep them
+			await this.cycleOpponentCard(2, idx);
+			digs++;
+			playable = playableMoves();
+		}
+		if (playable.size === 0) return 'stall';
+
 		// --- THE GRANDMASTER AI (Standard Gameplay) ---
 		if (this.isAiReady) {
 			const p1Attacks = this.playerLoadout.map(id => { return { ...MOVES[id], id: id }; });
@@ -15307,7 +15323,8 @@ const game = {
 				lastActionIndex2: this.p2.lastActionIndex2 || 0, lastActionIndex3: this.p2.lastActionIndex3 || 0,
 				lastActionIndex4: this.p2.lastActionIndex4 || 0, lastActionIndex5: this.p2.lastActionIndex5 || 0,
 				totalAtks: this.p2.totalAtks || 0, highUsed: this.p2.highUsed || 0, lowUsed: this.p2.lowUsed || 0,
-				disabledMoves: this.p2.disabledMoves || []
+				disabledMoves: this.p2.disabledMoves || [],
+				playable // moves the CPU can pay for with its hand (not a brain input)
 			};
 
 			const brainInputs = this.normalizeGameState(p1AIState, p2AIState, this.matchStats);
@@ -15350,7 +15367,8 @@ const game = {
 						highWeight *= (this.p1.highUsed || 0) + 1;
 						lowWeight *= (this.p1.lowUsed || 0) + 1;
 						const highChance = highWeight / (highWeight + lowWeight);
-						finalMoveId = Math.random() < highChance ? 'h_block' : 'l_block';
+						const readBlock = Math.random() < highChance ? 'h_block' : 'l_block';
+						if (playable.has(readBlock)) finalMoveId = readBlock; // else keep the block it holds a card for
 						debugLog(`[AI Block Read] Rank: ${rankName} | Read the threat: ${Math.round(highChance * 100)}% high.`);
 					}
 				}
@@ -15361,8 +15379,8 @@ const game = {
 
 					(this.cpuLoadout || []).forEach(moveId => {
 						const m = MOVES[moveId];
-						const isSealed = (this.p2.disabledMoves || []).includes(moveId);
-						if (m && m.type.includes('atk') && this.p2.mom >= m.cost && !isSealed && m.cost > maxCost) {
+						// playable = affordable, unsealed and paid for by a card in hand
+						if (m && m.type.includes('atk') && playable.has(moveId) && m.cost > maxCost) {
 							maxCost = m.cost;
 							bestAttackId = moveId;
 						}
@@ -15379,7 +15397,7 @@ const game = {
 		} 
 		
 		console.warn("Brain not loaded yet, falling back to Build.");
-		return 'build';
+		return playable.has('build') ? 'build' : [...playable][0];
 	},
 	
 	generateCPULoadout: function(diff) {
@@ -16622,6 +16640,10 @@ const net = {
 
 		window.removeEventListener('beforeunload', this.disconnectHook);
 
+		clearTimeout(this.hostAckTimer);
+		this.hostAckTimer = null;
+		this.hostAckSent = false;
+
 		this.matchId = null;
 		this.side = null;
 		this.handshakeComplete = false;
@@ -16693,6 +16715,13 @@ const net = {
 					break; 
 				}
 
+				// Lobbies from older versions of the game can't confirm their host is still
+				// there. One left waiting for this long is almost certainly abandoned.
+				if (!(lobbyData.v >= 2)) {
+					const created = this.timestampMillis(lobbyData.createdAt);
+					if (created && Date.now() - created > this.LEGACY_LOBBY_MAX_AGE_MS) continue;
+				}
+
 				const rules = lobbyData.rules || { maxBuild: 4, skillLimit: false };
 				const hostHosho = lobbyData.hostData.hosho || 0;
 
@@ -16735,6 +16764,7 @@ const net = {
 					this.side = 'join';
 					this.matchRules = lobbyData.rules; 
 					this.setupConn();
+					this.awaitHostAck(false);
 				} else {
 					this.findMatch(); 
 				}
@@ -16775,6 +16805,7 @@ const net = {
 
 		await matchesRef.doc(this.matchId).set({
 			status: isPrivate ? "private_waiting" : "waiting",
+			v: 2, // lobby protocol: the host confirms (hostAck) when a guest joins
 			createdAt: firebase.firestore.FieldValue.serverTimestamp(),
 			hostUID: currentUserUID,
 			rules: rules, 
@@ -16798,6 +16829,10 @@ const net = {
 
 		this.unsubscribe = db.collection("matches").doc(this.matchId)
 			.onSnapshot((doc) => {
+				// Ignore a late event from a match we have already left (e.g. a lobby we
+				// gave up on while a new one is being set up).
+				if (doc.id !== this.matchId) return;
+
 				if (!doc.exists) {
 					this.handleDisconnect();
 					return;
@@ -16813,9 +16848,22 @@ const net = {
 				const oppKey = this.side === 'host' ? 'joinData' : 'hostData';
 				const oppData = data[oppKey];
 
+				// --- PHASE 0: HOST CONFIRMATION (lobbies made by this version, v2) ---
+				// The host answers as soon as a guest joins. A guest waits for that answer
+				// before starting, and gives up on a lobby whose host never answers.
+				if (data.v >= 2) {
+					if (this.side === 'host' && data.status === 'playing' && data.joinData && !data.hostAck && !this.hostAckSent) {
+						this.hostAckSent = true;
+						db.collection("matches").doc(this.matchId).update({ hostAck: true })
+							.catch(err => console.warn("Host confirmation not sent:", err && err.message));
+					}
+					if (this.side === 'join' && !data.hostAck && !this.handshakeComplete) return;
+				}
+
 				// --- PHASE 1: HANDSHAKE ---
 				if (data.status === 'playing' && oppData && !this.handshakeComplete) {
 					this.handshakeComplete = true;
+					clearTimeout(this.hostAckTimer);
 				
 					if (this.side === 'join' && data.rules) {
 						this.matchRules = data.rules;
@@ -17157,6 +17205,7 @@ const net = {
 			this.matchId = matchId;
 			this.side = 'join';
 			this.setupConn(); 
+			this.awaitHostAck(true);
 		} else {
 			alert("Challenge is no longer valid or lobby was closed.");
 		}
@@ -17291,6 +17340,64 @@ const net = {
 			[`${myKey}.qteResult`]: null, 
 			[`${myKey}.qteTurn`]: -1     
 		}).catch(err => console.log("Lobby scrub error:", err));
+	},
+
+	// --- DEAD LOBBY HANDLING ---
+	HOST_ACK_TIMEOUT_MS: 8000,
+	LEGACY_LOBBY_MAX_AGE_MS: 30 * 60 * 1000,
+
+	timestampMillis: function(ts) {
+		if (!ts) return 0;
+		if (typeof ts.toMillis === 'function') return ts.toMillis();
+		return typeof ts === 'number' ? ts : 0;
+	},
+
+	// After joining a lobby, give its host a few seconds to confirm. If the host's game
+	// is gone (crash, lost connection), close the lobby so nobody else joins it, then
+	// search again (or, for an invite, say the host is gone).
+	awaitHostAck: function(isInvite) {
+		clearTimeout(this.hostAckTimer);
+		const joinedId = this.matchId;
+		this.hostAckTimer = setTimeout(async () => {
+			if (this.matchId !== joinedId || this.handshakeComplete) return;
+			const doc = await db.collection("matches").doc(joinedId).get().catch(() => null);
+			if (!doc || !doc.exists || !(doc.data().v >= 2) || doc.data().hostAck) return; // older lobby, or answered meanwhile
+			if (this.matchId !== joinedId || this.handshakeComplete) return;
+
+			console.warn("Host did not answer; closing the abandoned lobby.");
+			this.reset(); // marks the lobby 'disconnected' and stops listening
+			if (isInvite) {
+				alert("Your challenger is no longer available.");
+				if (typeof game !== 'undefined') game.openOnlineMenu();
+			} else {
+				this.findMatch();
+			}
+		}, this.HOST_ACK_TIMEOUT_MS);
+	},
+
+	// Delete open lobbies this account left behind in an earlier session.
+	cleanupMyStaleLobbies: async function() {
+		const uid = window.currentUserUID;
+		if (!uid || this.matchId) return;
+		try {
+			const snap = await db.collection("matches").where("hostUID", "==", uid).get();
+			if (this.matchId) return; // started hosting meanwhile
+			const batch = db.batch();
+			let count = 0;
+			snap.forEach(doc => {
+				const status = doc.data().status;
+				if (doc.id.startsWith('lobby_') && (status === 'waiting' || status === 'private_waiting')) {
+					batch.delete(doc.ref);
+					count++;
+				}
+			});
+			if (count) {
+				await batch.commit();
+				debugLog(`Removed ${count} abandoned lobby(s).`);
+			}
+		} catch (err) {
+			debugLog("Lobby clean-up skipped:", err && err.message);
+		}
 	},
 
 	disconnectHook: function() {

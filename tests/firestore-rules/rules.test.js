@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
 const {
   doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, orderBy, limit, getDocs,
-  deleteField, arrayUnion, serverTimestamp, runTransaction,
+  deleteField, arrayUnion, serverTimestamp, runTransaction, writeBatch,
 } = require('firebase/firestore');
 
 const RULES = process.env.RULES_PATH || path.join(__dirname, '..', '..', 'firestore.rules');
@@ -99,6 +99,7 @@ async function main() {
   const lobby = (host, status) => ({ status, hostUID: host, rules: { maxBuild: 4 }, createdAt: 1, hostData: { hosho: 1, playerName: 'H' } });
   const joinData = (uid) => ({ uid, hosho: 5, cosmetics: {}, loadout: ['strike'], playerName: uid.toUpperCase() });
   await check('matches: host creates a lobby', 'ALLOW', () => setDoc(doc(anon('host1'), 'matches/m1'), { ...lobby('host1', 'waiting'), createdAt: serverTimestamp() }));
+  await check('matches: host creates a lobby that confirms guests (v2)', 'ALLOW', () => setDoc(doc(anon('host1'), 'matches/m2'), { ...lobby('host1', 'waiting'), v: 2, createdAt: serverTimestamp() }));
   await check('matches: create a lobby for someone else', 'DENY', () => setDoc(doc(anon('mallory'), 'matches/mx'), lobby('host1', 'waiting')));
   await check('matches: list open lobbies (matchmaking)', 'ALLOW', () =>
     getDocs(query(collection(anon('guest1'), 'matches'), where('status', '==', 'waiting'), orderBy('createdAt', 'asc'))));
@@ -116,6 +117,8 @@ async function main() {
     updateDoc(doc(anon('mallory'), 'matches/m1'), { joinData: joinData('mallory') }));
   await check('matches: stranger hijacks while forcing status back to waiting', 'DENY', () =>
     updateDoc(doc(anon('mallory'), 'matches/m1'), { status: 'waiting', joinData: joinData('mallory') }));
+  await check('matches: host confirms the guest (hostAck)', 'ALLOW', () => updateDoc(doc(anon('host1'), 'matches/m1'), { hostAck: true }));
+  await check('matches: stranger fakes the host confirmation', 'DENY', () => updateDoc(doc(anon('mallory'), 'matches/m1'), { hostAck: true }));
   await check('matches: host sends a move', 'ALLOW', () => updateDoc(doc(anon('host1'), 'matches/m1'), { 'hostData.move': 'strike', 'hostData.moveCardIndex': 0, 'hostData.turn': 1 }));
   await check('matches: guest sends a move', 'ALLOW', () => updateDoc(doc(anon('guest1'), 'matches/m1'), { 'joinData.move': 'h_block', 'joinData.turn': 1, 'joinData.handTypes': ['h_attack'] }));
   await check('matches: guest card cycle (arrayUnion)', 'ALLOW', () =>
@@ -131,6 +134,10 @@ async function main() {
   await check("matches: host hands the match to someone else", 'DENY', () => updateDoc(doc(anon('host1'), 'matches/m1'), { hostUID: 'mallory' }));
   await check('matches: guest deletes the match', 'DENY', () => deleteDoc(doc(anon('guest1'), 'matches/m1')));
   await check('matches: host deletes old lobby', 'ALLOW', () => deleteDoc(doc(anon('host1'), 'matches/m1')));
+  await check('matches: sign-in clean-up deletes own leftover lobby (batch)', 'ALLOW', async () => {
+    const hostDb = anon('host1');
+    const b = writeBatch(hostDb); b.delete(doc(hostDb, 'matches/m2')); await b.commit();
+  });
   await seed(async (db) => { await setDoc(doc(db, 'matches/p1'), lobby('alice', 'private_waiting')); });
   await check('matches: invitee joins private lobby', 'ALLOW', () => updateDoc(doc(google('bob'), 'matches/p1'), { status: 'playing', joinData: joinData('bob') }));
   await check('matches: third player joins a private match already joined', 'DENY', () =>
