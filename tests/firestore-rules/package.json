@@ -1,0 +1,13 @@
+{
+  "name": "sumo-firestore-rules-test",
+  "private": true,
+  "description": "Checks ../../firestore.rules in the Firestore emulator against every read and write the game makes. Needs Java 11+.",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-sumo \"node rules.test.js\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0",
+    "firebase-tools": "^15.38.1"
+  }
+}

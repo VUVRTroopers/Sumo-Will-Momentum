@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <link rel="stylesheet" href="styles.css?1000000162">
+    <link rel="stylesheet" href="styles.css?1000000163">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     
@@ -11,12 +11,12 @@
 	<meta name="theme-color" content="#2c2c2c">
 
 	<meta property="og:type" content="website">
-	<meta property="og:url" content="https://your-game-link.com/"> <meta property="og:title" content="SUMO: Will & Momentum">
+	<meta property="og:url" content="https://vuvrtroopers.github.io/Sumo-Will-Momentum/"> <meta property="og:title" content="SUMO: Will & Momentum">
 	<meta property="og:description" content="Manage your Will and Momentum to overpower your opponent. Play Local, against a neural-network CPU, or Online.">
-	<meta property="og:image" content="assets/social-share.png"> <meta property="twitter:card" content="summary_large_image">
-	<meta property="twitter:url" content="https://your-game-link.com/"> <meta property="twitter:title" content="SUMO: Will & Momentum">
+	<!-- Link-preview image: add an absolute URL to a 1200x630 image here (og:image and twitter:image) and switch twitter:card to summary_large_image. -->
+	<meta property="twitter:card" content="summary">
+	<meta property="twitter:url" content="https://vuvrtroopers.github.io/Sumo-Will-Momentum/"> <meta property="twitter:title" content="SUMO: Will & Momentum">
 	<meta property="twitter:description" content="A strategic duel of wits and weight. Rise through the divisions and claim your place as a Grand Champion.">
-	<meta property="twitter:image" content="assets/social-share.png">
 
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2245%22 fill=%22none%22 stroke=%22%232c2c2c%22 stroke-width=%225%22/><g transform=%22translate(50,50)%22><path d=%22M0,-40 C10,-20 15,-10 0,0 C-15,-10 -10,-20 0,-40%22 fill=%22%23f1a7b9%22/><path d=%22M0,-40 C10,-20 15,-10 0,0 C-15,-10 -10,-20 0,-40%22 fill=%22%23f1a7b9%22 transform=%22rotate(72)%22/><path d=%22M0,-40 C10,-20 15,-10 0,0 C-15,-10 -10,-20 0,-40%22 fill=%22%23f1a7b9%22 transform=%22rotate(144)%22/><path d=%22M0,-40 C10,-20 15,-10 0,0 C-15,-10 -10,-20 0,-40%22 fill=%22%23f1a7b9%22 transform=%22rotate(216)%22/><path d=%22M0,-40 C10,-20 15,-10 0,0 C-15,-10 -10,-20 0,-40%22 fill=%22%23f1a7b9%22 transform=%22rotate(288)%22/><circle cx=%220%22 cy=%220%22 r=%225%22 fill=%22%23d93a3a%22/></g></svg>">
 
@@ -31,7 +31,6 @@
 	<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 	<script src="https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.4/howler.min.js"></script>
 
-    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
 </head>
 <body>
 <div id="boot-loader" style="position: fixed; inset: 0; background: #1a1a1a; z-index: 99999; display: flex; flex-direction: column; justify-content: center; align-items: center; pointer-events: auto;">
@@ -208,96 +207,6 @@
     <div id="cinematic-quote"></div>
 </div>
 
-<div id="stats-screen" class="overlay hidden" style="justify-content: flex-start; padding-top: 40px; padding-bottom: 40px; overflow-y: auto;">
-    <h2 class="title-hero" style="font-size: 2.5rem; margin-bottom: 10px;">RECORDS</h2>
-    <p class="subtitle" style="margin-bottom: 20px;">THE SWEAT YOU SHED NEVER LIES</p>
-    
-    <div class="stats-layout">
-        <div class="ternary-container">
-            <div class="stat-title" style="margin-bottom: 10px;">PLAY STYLE</div>
-            <svg id="ternary-plot" width="220" height="200" viewBox="0 0 220 200" style="overflow: visible;">
-                <polygon points="110,10 10,183 210,183" fill="#fcfcfc" stroke="#2c2c2c" stroke-width="2"/>
-                <text x="110" y="5" text-anchor="middle" font-size="10" fill="#2c2c2c" font-weight="bold">MOMENTUM</text>
-                <text x="0" y="195" text-anchor="start" font-size="10" fill="#2c2c2c" font-weight="bold">BLOCK</text>
-                <text x="220" y="195" text-anchor="end" font-size="10" fill="#2c2c2c" font-weight="bold">KIMARITE</text>
-                
-                <g transform="translate(98, 23)" opacity="0.4">
-                    <path d="M7 16l5-5 5 5M7 10l5-5 5 5" stroke="#27ae60" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-                </g>
-                
-                <g transform="translate(28, 158)" opacity="0.4">
-                    <path d="M12 22s8-4 8-10V4l-8-3-8 3v8c0 6 8 10 8 10z" stroke="#2c3e50" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-                </g>
-                
-                <g transform="translate(168, 158)" opacity="0.4">
-                    <path d="M18 11V6a2 2 0 0 0-4 0v4 M14 11V4a2 2 0 0 0-4 0v7 M10 11V5a2 2 0 0 0-4 0v6 M6 11v-1a2 2 0 0 0-4 0v6a8 8 0 0 0 8 8h2a8 8 0 0 0 8-8v-5h-2z" stroke="#d93a3a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-                </g>
-
-                <circle id="style-dot" cx="110" cy="100" r="6" fill="#d93a3a" stroke="white" stroke-width="2" style="transition: all 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);"/>
-            </svg>
-            <div class="stat-toggle">
-                <button id="btn-mode-success" class="toggle-btn active" onclick="game.setStatMode('success')">Successful</button>
-                <button id="btn-mode-total" class="toggle-btn" onclick="game.setStatMode('total')">Attempted</button>
-            </div>
-        </div>
-
-        <div class="stats-grid">
-            <div class="stat-card" style="border-left-color: #ffd700; background: #fffbe6; grid-column: 1 / -1;">
-                <div class="stat-title">Rikishi Hōshōkin</div>
-                <div class="stat-value" id="st-hosho" style="color: #b8860b;">1000¥</div>
-                <div class="stat-sub">Online Ranking Score</div>
-            </div>
-
-            <div class="stat-card blue-border">
-                <div class="stat-title">Local Versus</div>
-                <div class="stat-value" id="st-local-wins">0</div>
-                <div class="stat-sub">Wins (P1) / <span id="st-local-played">0</span> Played</div>
-            </div>
-            <div class="stat-card red-border">
-                <div class="stat-title">Online Duel</div>
-                <div class="stat-value" id="st-online-wins">0</div>
-                <div class="stat-sub">Wins / <span id="st-online-played">0</span> Played</div>
-            </div>
-
-            <div class="stat-card">
-                <div class="stat-title">CPU: Juryo</div>
-                <div class="stat-value" id="st-juryo-wins">0</div>
-                <div class="stat-sub">Wins / <span id="st-juryo-played">0</span> Played</div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-title">CPU: Maegashira</div>
-                <div class="stat-value" id="st-maeg-wins">0</div>
-                <div class="stat-sub">Wins / <span id="st-maeg-played">0</span> Played</div>
-            </div>
-            <div class="stat-card gold-border">
-                <div class="stat-title">CPU: Ozeki</div>
-                <div class="stat-value" id="st-ozeki-wins">0</div>
-                <div class="stat-sub">Wins / <span id="st-ozeki-played">0</span> Played</div>
-            </div>
-            <div class="stat-card gold-border" style="background: #fffbe6;">
-                <div id="st-yoko-title" class="stat-title">CPU: Yokozuna</div>
-                <div class="stat-value" id="st-yoko-wins">0</div>
-                <div class="stat-sub">Wins / <span id="st-yoko-played">0</span> Played</div>
-            </div>
-        </div>
-        
-        <div class="honors-section">
-            <div class="honors-title">HONORS</div>
-            <div class="honors-grid" id="honors-container-depricated">
-                </div>
-        </div>
-    </div>
-<div style="margin-top: 30px; opacity: 0.4;">
-        <button class="menu-btn secondary" 
-                style="min-width: 150px; font-size: 0.7rem; padding: 8px; border-color: #d93a3a; color: #d93a3a;" 
-                onclick="game.hardReset()">
-            RESET ALL DATA
-        </button>
-    </div>
-
-    <button class="menu-btn secondary" onclick="game.backToTitle()">BACK</button>
-</div>
-
 <div id="records-overlay" class="overlay hidden" style="display: flex; align-items: center; justify-content: center;">
     <div id="records-content">
         </div>
@@ -306,7 +215,7 @@
 <div id="campaign-screen" class="overlay hidden" style="background-color: #f4ecd8; background-image: url('https://www.transparenttextures.com/patterns/handmade-paper.png');">
     <h2 class="title-hero" style="font-size: 2.5rem; margin-bottom: 10px; display: flex; flex-direction: column; align-items: center; text-shadow: 0 2px 4px rgba(0,0,0,0.2);">
     BANZUKE
-    <span style="font-family: var(--font-*****), serif; font-size: 1.2rem; letter-spacing: 8px; color: #b8860b; margin-top: -5px; opacity: 1; text-shadow: 1px 1px 0px rgba(255,255,255,0.4);">
+    <span style="font-family: var(--font-kanji), serif; font-size: 1.2rem; letter-spacing: 8px; color: #b8860b; margin-top: -5px; opacity: 1; text-shadow: 1px 1px 0px rgba(255,255,255,0.4);">
         番付
     </span></h2>
 	<button id="btn-practice" onclick="game.openPracticeMinigame()" style="
@@ -365,7 +274,7 @@
             flex: 0 0 auto;
             font-size: 2.8rem; 
             /* Ensure a good calligraphy font is prioritized */
-            font-family: var(--font-*****), 'Noto Serif JP', 'Sawarabi Mincho', serif; 
+            font-family: var(--font-kanji), 'Noto Serif JP', 'Sawarabi Mincho', serif; 
             color: #2c2c2c; 
             line-height: 1;
             /* Deep Ink-Bleed Shadow Effect */
@@ -830,7 +739,7 @@
             </li>
             <li style="margin-bottom: 12px; display: flex; align-items: flex-start;">
                 <span style="margin-right: 12px; font-size: 1.2rem;">📈</span>
-                <span><strong>Promotion:</strong> New and more powerful kamarite are unlocked as you climb the <strong>Banzuke (番付)</strong> rankings. Ascend the divisions to expand your mastery.</span>
+                <span><strong>Promotion:</strong> New and more powerful kimarite are unlocked as you climb the <strong>Banzuke (番付)</strong> rankings. Ascend the divisions to expand your mastery.</span>
             </li>
         </ul>
 
@@ -952,7 +861,7 @@
 <canvas id="vfx-canvas"></canvas>
 
 <div id="hit-flash"></div>
-<script src="script.js?v10000162"></script>
+<script src="script.js?v10000163"></script>
 
 </body>
 </html>

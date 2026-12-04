@@ -1,0 +1,187 @@
+rules_version = '2';
+
+// Security rules for SUMO. This file is a copy for review: editing it does not deploy
+// anything. Publish it from the Firebase console (Firestore > Rules) or the Firebase CLI.
+//
+// Every visitor is signed in (anonymously, or with Google), so "signed in" is not a
+// meaningful barrier on its own: each rule below also checks WHO is writing and WHAT
+// they are allowed to change.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // ------------------------------------------------------------------
+    // RULE 1: USER PROFILES (cloud saves)
+    // Only the owner can read or write their own profile. Nothing in the game reads
+    // another player's profile, and profiles can hold the player's email address.
+    // ------------------------------------------------------------------
+    match /users/{userId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+
+    // ------------------------------------------------------------------
+    // RULE 2: EMAIL LOOKUP (invite by Gmail)
+    // Document ID = SHA-256 of the lowercased email (hex). Anyone signed in can look up
+    // ONE exact address they already know; nobody can list the collection. Only the
+    // verified owner of an address can point it at their own account.
+    // ------------------------------------------------------------------
+    match /emailIndex/{emailHash} {
+      allow get: if signedIn();
+
+      allow create, update: if signedIn()
+        && request.auth.token.email_verified == true
+        && emailHash == hashing.sha256(request.auth.token.email.lower()).toHexString().lower()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
+
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // ------------------------------------------------------------------
+    // RULE 3: DIRECT INVITES
+    // ------------------------------------------------------------------
+    match /invites/{inviteId} {
+      function isParty() {
+        return request.auth.uid == resource.data.get('from', null)
+          || request.auth.uid == resource.data.get('to', null);
+      }
+
+      // A missing invite reads as "gone" instead of an error (the sender listens to it).
+      allow get: if signedIn() && (resource == null || isParty());
+      // The game only lists the invites sent TO you.
+      allow list: if signedIn() && resource.data.to == request.auth.uid;
+
+      // You can only send invites as yourself.
+      allow create: if signedIn() && request.resource.data.from == request.auth.uid;
+
+      // Sender or recipient may only change the status (accept / decline).
+      allow update: if signedIn() && isParty()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+
+      allow delete: if signedIn() && isParty();
+    }
+
+    // ------------------------------------------------------------------
+    // RULE 4: MATCHMAKING & 1V1 MATCHES
+    // ------------------------------------------------------------------
+    match /matches/{matchId} {
+      function hostUID() {
+        return resource.data.get('hostUID', null);
+      }
+      function guestUID() {
+        return resource.data.get('joinData', null) == null
+          ? null
+          : resource.data.joinData.get('uid', null);
+      }
+      function newGuestUID() {
+        return request.resource.data.get('joinData', null) == null
+          ? null
+          : request.resource.data.joinData.get('uid', null);
+      }
+      // Nobody may hand the match to a different host.
+      function keepsHost() {
+        return request.resource.data.get('hostUID', null) == hostUID();
+      }
+
+      // Matchmaking lists open lobbies, so matches stay readable.
+      allow read: if signedIn();
+
+      allow create: if signedIn() && request.resource.data.hostUID == request.auth.uid;
+
+      allow update: if signedIn() && (
+        // A. Host: full control of their own match (tournament hosts re-create their bout
+        //    document), but they can't hand it to someone else.
+        (request.auth.uid == hostUID() && keepsHost()) ||
+
+        // B. The guest who already joined, updating mid-match: can't change the host or
+        //    swap themselves out.
+        (guestUID() != null && request.auth.uid == guestUID() && keepsHost() && newGuestUID() == guestUID()) ||
+
+        // C. A new guest joining a lobby that is still open (not a match in progress).
+        (resource.data.get('status', null) in ['waiting', 'private_waiting']
+          && guestUID() == null
+          && request.auth.uid != hostUID()
+          && keepsHost()
+          && newGuestUID() == request.auth.uid)
+      );
+
+      allow delete: if signedIn() && request.auth.uid == hostUID();
+    }
+
+    // ------------------------------------------------------------------
+    // RULE 5: TOURNAMENTS (BASHO)
+    // ------------------------------------------------------------------
+    match /tournaments/{tourneyId} {
+      function isHost() {
+        return request.auth.uid == resource.data.get('hostUID', null)
+          && request.resource.data.get('hostUID', null) == resource.data.get('hostUID', null);
+      }
+
+      // The write touches nothing but the caller's own entry in the players map.
+      function ownEntryOnly() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['players'])
+          && request.resource.data.players.diff(resource.data.players).affectedKeys().hasOnly([request.auth.uid]);
+      }
+
+      // Lobby: join, update your entry, or leave. A new entry starts with no wins or losses.
+      function lobbyEntry() {
+        let uid = request.auth.uid;
+        return resource.data.status == 'lobby'
+          && (!(uid in request.resource.data.players)
+              || (request.resource.data.players[uid].get('wins', 0) == 0
+                  && request.resource.data.players[uid].get('losses', 0) == 0));
+      }
+
+      // Leaving at any stage by removing your own entry (older game versions do this).
+      function removesOwnEntry() {
+        return request.auth.uid in resource.data.players
+          && !(request.auth.uid in request.resource.data.players);
+      }
+
+      // Mid-tournament withdrawal: keep the entry, only flag it as left.
+      function withdrawFlag() {
+        let uid = request.auth.uid;
+        return uid in resource.data.players
+          && uid in request.resource.data.players
+          && request.resource.data.players[uid].diff(resource.data.players[uid]).affectedKeys().hasOnly(['left', 'status'])
+          && request.resource.data.players[uid].get('left', false) == true;
+      }
+
+      // A participant recording a bout result: only the schedule, the two players' records,
+      // the round counter (one step at most) and the finished status may change.
+      function reportsResult() {
+        let before = resource.data;
+        let after = request.resource.data;
+        return before.status == 'playing'
+          && request.auth.uid in before.players
+          && after.diff(before).affectedKeys().hasOnly(['schedule', 'players', 'currentRound', 'status'])
+          && after.status in ['playing', 'finished']
+          && (after.currentRound == before.currentRound || after.currentRound == before.currentRound + 1)
+          && after.players.keys().hasAll(before.players.keys())
+          && before.players.keys().hasAll(after.players.keys())
+          && after.players.diff(before.players).affectedKeys().size() <= 2;
+      }
+
+      // Browsing open tournaments needs list access.
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.hostUID == request.auth.uid
+        && request.resource.data.status == 'lobby';
+
+      allow update: if signedIn() && (
+        isHost()
+        || (ownEntryOnly() && (lobbyEntry() || removesOwnEntry() || withdrawFlag()))
+        || reportsResult()
+      );
+
+      allow delete: if signedIn() && request.auth.uid == resource.data.get('hostUID', null);
+    }
+
+    // Anything not matched above (including the unused "matchmaking" collection) is denied.
+  }
+}
