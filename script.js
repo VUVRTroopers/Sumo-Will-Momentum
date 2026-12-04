@@ -6511,8 +6511,7 @@ const game = {
 				</div>
 
 			</div> <div style="flex: 0 0 auto; text-align: center; padding: 15px; background: rgba(0,0,0,0.02); border-top: 1px solid rgba(0,0,0,0.05);">
-				<button class="menu-btn" onclick="game.backToTitle()" 
-					style="padding: 12px 40px; border: 2px solid var(--ink-color); background: var(--accent-red); color: #fff; font-family: var(--font-title); font-size: 1rem; cursor: pointer; border-radius: 4px; box-shadow: 0 4px 10px rgba(0,0,0,0.2);">
+				<button class="menu-btn secondary" data-back onclick="game.backToTitle()" style="margin: 0;">
 					RETURN TO MENU
 				</button>
 			</div>
@@ -17778,13 +17777,7 @@ const net = {
 				const hostName = data.players[data.hostUID] ? data.players[data.hostUID].name : "Unknown Host";
 
 				const tourneyCard = document.createElement('div');
-				tourneyCard.style.cssText = `
-					background: #fff; border: 2px solid var(--gold); border-radius: 6px; padding: 12px; 
-					display: flex; justify-content: space-between; align-items: center; cursor: pointer;
-					transition: transform 0.1s, box-shadow 0.1s;
-				`;
-				tourneyCard.onmouseover = () => { tourneyCard.style.transform = 'translateY(-2px)'; tourneyCard.style.boxShadow = '0 4px 8px rgba(0,0,0,0.1)'; };
-				tourneyCard.onmouseout = () => { tourneyCard.style.transform = 'translateY(0)'; tourneyCard.style.boxShadow = 'none'; };
+				tourneyCard.className = 'basho-card';
 				
 				tourneyCard.onclick = () => {
 					if (typeof sound !== 'undefined') sound.play('click');
@@ -19061,6 +19054,33 @@ window.onload = () => game.init();
 // Off for players. Turn on in the browser console with:
 //   localStorage.setItem('sumo_debug', '1')
 game.isDebug = isDebugMode;
+
+// Escape: step back out of the menu on top, exactly as pressing its Back / Cancel button.
+// Only buttons marked data-back (and the kimarite picker's Cancel) are ever pressed.
+window.addEventListener('keydown', (e) => {
+	if (e.key !== 'Escape' || e.repeat) return;
+
+	const picker = document.querySelector('.tech-overlay');
+	if (picker) {
+		const cancel = picker.querySelector('.menu-btn.secondary');
+		if (cancel) { e.preventDefault(); cancel.click(); }
+		return;
+	}
+
+	// A screen counts as "on top" when it is what sits at its own centre.
+	const onTop = (btn) => {
+		if (!btn.getClientRects().length || btn.closest('.hidden')) return false;
+		const screen = btn.closest('.overlay');
+		if (!screen) return false;
+		const r = screen.getBoundingClientRect();
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return !!hit && screen.contains(hit);
+	};
+	const backs = Array.from(document.querySelectorAll('[data-back]')).filter(onTop);
+	if (!backs.length) return;
+	e.preventDefault();
+	backs[backs.length - 1].click();
+});
 
 // P on the results screen previews a random promotion ceremony (visual only).
 window.addEventListener('keydown', (e) => {
